@@ -8,6 +8,7 @@
 <!-- Firebase SDK (compat v9) -->
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <style>
 :root{
   --eco:#1B4F3A;--eco-l:#2E7D5E;--eco-xl:#D1FAE5;
@@ -381,14 +382,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
     <button class="login-btn" onclick="doLogin()">🔐 Se connecter</button>
     <div class="login-err" id="login-err">Identifiant ou mot de passe incorrect.</div>
     <div style="margin-top:18px;font-size:.68rem;color:var(--gris-l)">
-      Première connexion : <strong>admin</strong> / <strong>ecobuild2025</strong>
-    </div>
-    <div style="margin-top:10px;font-size:.65rem;color:var(--gris-l)">
-      <a href="#" onclick="resetAllAuth();return false;"
-        style="color:var(--rouge);text-decoration:none;font-weight:600"
-        title="Réinitialise tous les comptes (admin/ecobuild2025)">
-        ⚠️ Réinitialiser tous les accès
-      </a>
+      Connectez-vous avec votre identifiant habituel.
     </div>
   </div>
 </div>
@@ -1089,6 +1083,18 @@ let _fbConfig = null;
 let _fbApp    = null;
 let _dbRef    = null;   // référence Firebase pour les données (DB)
 let _authRef  = null;   // référence Firebase pour les comptes (AUTH)
+let _fbAuth   = null;   // Firebase Authentication
+let _dataReady = false; // true seulement après un chargement Firebase réussi :
+                        // aucune écriture n'est envoyée avant (protège la base)
+let _listenersOn = false;
+
+// Identifiant de connexion → e-mail Firebase Authentication
+const LOGIN_DOMAIN = 'ecobuild-chantier.app';
+function loginToEmail(login) {
+  const l = String(login || '').trim().toLowerCase();
+  if (l.includes('@')) return l;
+  return l.replace(/[^a-z0-9._-]/g, '') + '@' + LOGIN_DOMAIN;
+}
 
 function loadFbConfig() {
   // Utiliser la config intégrée en priorité
@@ -1135,6 +1141,7 @@ function initFirebase() {
     _fbApp    = firebase.initializeApp(_fbConfig);
     _dbRef    = firebase.database().ref('ecobuild/db');
     _authRef  = firebase.database().ref('ecobuild/auth');
+    _fbAuth   = firebase.auth();
     return true;
   } catch(e) {
     console.error('Erreur init Firebase :', e);
@@ -1164,6 +1171,7 @@ const today= () => new Date().toISOString().slice(0,10);
 // save() / load() : Firebase en priorité, localStorage en fallback
 function save() {
   if (_dbRef) {
+    if (!_dataReady) { console.warn('Sauvegarde ignorée : données Firebase non chargées.'); return; }
     _dbRef.set(DB).catch(e => console.warn('Firebase save DB :', e));
   } else {
     try { localStorage.setItem('ecobuild', JSON.stringify(DB)); } catch(e) {}
@@ -2143,10 +2151,17 @@ let _storageOK = false;
 })();
 
 function saveAuth() {
-  const payload = { _v: AUTH_VER, users: AUTH.users, currentUser: AUTH.currentUser };
   if (_authRef) {
-    _authRef.set(payload).catch(e => console.warn('Firebase saveAuth :', e));
-  } else if (_storageOK) {
+    if (!_dataReady) { console.warn('Sauvegarde comptes ignorée : données Firebase non chargées.'); return; }
+    // Les comptes déjà passés sur Firebase Authentication (uid) ne gardent plus de mot de passe en clair.
+    // La session n'est plus partagée dans la base (gérée par Firebase Authentication).
+    const users = AUTH.users.map(u => { const c = Object.assign({}, u); if (c.uid) delete c.pass; return c; });
+    _authRef.set({ _v: AUTH_VER, users, currentUser: null })
+      .catch(e => console.warn('Firebase saveAuth :', e));
+    return;
+  }
+  const payload = { _v: AUTH_VER, users: AUTH.users, currentUser: AUTH.currentUser };
+  if (_storageOK) {
     try { localStorage.setItem('eco_auth', JSON.stringify(payload)); } catch(e) {}
   }
 }
@@ -2210,10 +2225,52 @@ function showStorageWarning() {
 let AUTH = { users:[], currentUser:null };
 let currentUser = null;
 
-function doLogin() {
+function showLoginError(msg) {
+  const err = document.getElementById('login-err');
+  err.textContent = msg || 'Identifiant ou mot de passe incorrect.';
+  err.style.display = 'block';
+}
+
+async function doLogin() {
   const login = document.getElementById('login-user').value.trim();
   const pass  = document.getElementById('login-pass').value;
   const err   = document.getElementById('login-err');
+  if (_fbAuth) {
+    err.style.display = 'none';
+    if (!login || !pass) { showLoginError('Entrez votre identifiant et votre mot de passe.'); return; }
+    const email = loginToEmail(login);
+    try {
+      await _fbAuth.signInWithEmailAndPassword(email, pass);
+      return; // la suite est gérée par onAuthStateChanged → loadFromFirebase()
+    } catch (e) {
+      const code = e && e.code;
+      if (code === 'auth/user-not-found' || code === 'auth/invalid-credential' ||
+          code === 'auth/invalid-login-credentials' || code === 'auth/wrong-password') {
+        // Migration automatique : ancien compte de l'application (mot de passe stocké dans la base).
+        // Fonctionne tant que la lecture de ecobuild/auth reste ouverte (phase 1 des règles).
+        try {
+          const snap  = await _authRef.once('value');
+          const val   = snap.val() || {};
+          const users = Object.values(val.users || {});
+          const old   = users.find(u => u && !u.uid && u.active && u.pass === pass &&
+                                        loginToEmail(u.login) === email);
+          if (old) {
+            if (pass.length < 6) {
+              showLoginError('Mot de passe trop court pour la nouvelle sécurité (6 caractères minimum). Demandez à l\'administrateur de le changer.');
+              return;
+            }
+            await _fbAuth.createUserWithEmailAndPassword(email, pass);
+            return; // onAuthStateChanged prend le relais
+          }
+        } catch (e2) { console.warn('Migration compte :', e2); }
+      }
+      if (code === 'auth/too-many-requests') { showLoginError('Trop de tentatives. Réessayez dans quelques minutes.'); return; }
+      if (code === 'auth/operation-not-allowed') { showLoginError('Activez « E-mail/Mot de passe » dans Firebase > Authentication.'); return; }
+      if (code === 'auth/network-request-failed') { showLoginError('Pas de connexion internet.'); return; }
+      showLoginError();
+    }
+    return;
+  }
   const u = AUTH.users.find(u => u.login === login && u.pass === pass && u.active);
   if (!u) { err.style.display='block'; return; }
   err.style.display='none';
@@ -2227,6 +2284,7 @@ function doLogin() {
 
 function doLogout() {
   if (!confirm('Se déconnecter ?')) return;
+  if (_fbAuth) { _fbAuth.signOut(); return; } // onAuthStateChanged affiche l'écran de connexion
   currentUser = null;
   AUTH.currentUser = null;
   saveAuth();
@@ -2241,6 +2299,7 @@ function togglePassVis() {
 }
 
 function resetAllAuth() {
+  if (_fbAuth) { alert('Fonction désactivée : les comptes sont gérés par Firebase Authentication.'); return; }
   if (!confirm('⚠️ Réinitialisation complète des accès.\n\nTous les comptes seront supprimés et remplacés par le compte admin par défaut (admin / ecobuild2025).\n\nLes données (projets, dépenses…) NE sont PAS effacées.\n\nContinuer ?')) return;
   if (_storageOK) localStorage.removeItem('eco_auth');
   AUTH = { users:[], currentUser:null };
@@ -2395,6 +2454,26 @@ function addUser() {
   if (!nom||!login||!pass) { alert('Remplissez nom, identifiant et mot de passe.'); return; }
   if (AUTH.users.find(u=>u.login===login)) { alert('Cet identifiant existe déjà.'); return; }
   const perms = getCheckedPerms();
+  if (_fbAuth) {
+    if (pass.length < 6) { alert('Le mot de passe doit contenir au moins 6 caractères.'); return; }
+    const email = loginToEmail(login);
+    // Instance secondaire : créer le compte sans déconnecter l'administrateur
+    const sec = firebase.apps.find(a => a.name === 'secondary') || firebase.initializeApp(_fbConfig, 'secondary');
+    sec.auth().createUserWithEmailAndPassword(email, pass).then(cred => {
+      AUTH.users.push({
+        id:'u'+Date.now(), uid: cred.user.uid, email, nom, login,
+        role, perms, createdAt:today(), lastLogin:null, active:true
+      });
+      sec.auth().signOut();
+      saveAuth(); resetUserForm(); renderAdmin();
+      alert(`Utilisateur "${nom}" créé avec succès.`);
+    }).catch(e => {
+      alert(e.code === 'auth/email-already-in-use'
+        ? 'Un compte Firebase existe déjà pour cet identifiant.'
+        : 'Erreur de création : ' + (e.message || e.code));
+    });
+    return;
+  }
   AUTH.users.push({
     id:'u'+Date.now(), nom, login, pass,
     role, perms, createdAt:today(), lastLogin:null, active:true
@@ -2450,7 +2529,19 @@ function changePassword() {
   if (!p1)       { alert('Entrez un nouveau mot de passe.'); return; }
   if (p1 !== p2) { alert('Les mots de passe ne correspondent pas.'); return; }
   const u = AUTH.users.find(u=>u.id===uid);
-  if (u) { u.pass = p1; saveAuth(); alert('Mot de passe modifié avec succès.'); }
+  if (_fbAuth && u && u.uid) {
+    if (!currentUser || currentUser.id !== u.id) {
+      alert('Par sécurité, chaque utilisateur change lui-même son mot de passe (connecté avec son compte).\n' +
+            'L\'administrateur peut aussi le réinitialiser dans la console Firebase > Authentication.');
+      return;
+    }
+    if (p1.length < 6) { alert('6 caractères minimum.'); return; }
+    _fbAuth.currentUser.updatePassword(p1)
+      .then(() => alert('Mot de passe modifié avec succès.'))
+      .catch(e => alert(e.code === 'auth/requires-recent-login'
+        ? 'Déconnectez-vous puis reconnectez-vous, et recommencez.'
+        : 'Erreur : ' + (e.message || e.code)));
+  } else if (u) { u.pass = p1; saveAuth(); alert('Mot de passe modifié avec succès.'); }
   document.getElementById('chg-pass').value='';
   document.getElementById('chg-pass2').value='';
 }
@@ -3214,6 +3305,10 @@ async function migrateLocalToFirebase() {
     alert('❌ Firebase n\'est pas connecté. Impossible de migrer les données.');
     return;
   }
+  if (!_dataReady || !currentUser || currentUser.role !== 'admin') {
+    alert('❌ Connectez-vous avec un compte administrateur avant de migrer.');
+    return;
+  }
 
   const statusEl = document.getElementById('migrate-status');
   const btnEl    = document.getElementById('btn-migrate');
@@ -3288,7 +3383,7 @@ function finishInit() {
   applyRolePreset();
 
   // Restaurer la session en cours
-  const savedUid = AUTH.currentUser;
+  const savedUid = _fbAuth ? null : AUTH.currentUser;
   if (savedUid) {
     const savedUser = AUTH.users.find(u => u.id === savedUid && u.active);
     if (savedUser) {
@@ -3370,78 +3465,105 @@ async function initApp() {
     return;
   }
 
-  // 4. Charger les données depuis Firebase (async)
+  // 4. Rien n'est lu ni écrit avant que l'utilisateur soit authentifié par Firebase
+  finishInit();
+  _fbAuth.onAuthStateChanged(user => {
+    if (!user) {
+      _dataReady  = false;
+      currentUser = null;
+      document.getElementById('login-screen').style.display = 'flex';
+      document.getElementById('login-pass').value = '';
+      return;
+    }
+    loadFromFirebase(user);
+  });
+}
+
+async function loadFromFirebase(user) {
   try {
     const [dbSnap, authSnap] = await Promise.all([
       _dbRef.once('value'),
       _authRef.once('value'),
     ]);
 
-    // Données de l'application
     if (dbSnap.exists() && dbSnap.val()) {
       const remoteDB = dbSnap.val();
-      // Fusionner les clés pour ne pas perdre une table vide non stockée
       DB.projets      = remoteDB.projets      || [];
       DB.depenses     = remoteDB.depenses     || [];
       DB.personnel    = remoteDB.personnel    || [];
       DB.fournisseurs = remoteDB.fournisseurs || [];
       DB.depots       = remoteDB.depots       || [];
     }
-
-    // Comptes utilisateurs
     if (authSnap.exists() && authSnap.val()) {
       const remoteAuth = authSnap.val();
-      if (remoteAuth._v === AUTH_VER) {
-        AUTH.users       = remoteAuth.users       || [];
-        AUTH.currentUser = remoteAuth.currentUser || null;
-      }
+      if (remoteAuth._v === AUTH_VER) AUTH.users = Object.values(remoteAuth.users || {});
     }
 
-    ensureAdminUser();
+    // Profil applicatif (rôle, permissions) lié au compte Firebase
+    let u = AUTH.users.find(x => x && ((x.uid && x.uid === user.uid) ||
+                                       (!x.uid && loginToEmail(x.login) === user.email)));
+    if (!u && !AUTH.users.length) {
+      // Base neuve : le premier compte devient administrateur
+      u = { id:'u'+Date.now(), nom:'Administrateur', login:user.email.split('@')[0],
+            role:'admin', perms:MODULES.map(m=>m.id), createdAt:today(), lastLogin:null, active:true };
+      AUTH.users.push(u);
+    }
+    if (!u)        { alert('Aucun profil Ecobuild pour ce compte. Contactez l\'administrateur.'); _fbAuth.signOut(); return; }
+    if (!u.active) { alert('Ce compte est désactivé.'); _fbAuth.signOut(); return; }
 
-    // 5. Écouter les changements en temps réel (autres utilisateurs)
-    _dbRef.on('value', snap => {
-      if (!snap.exists()) return;
-      const r = snap.val();
-      DB.projets      = r.projets      || [];
-      DB.depenses     = r.depenses     || [];
-      DB.personnel    = r.personnel    || [];
-      DB.fournisseurs = r.fournisseurs || [];
-      DB.depots       = r.depots       || [];
-      updateBadges();
-      refreshSelects();
-      // Re-rendre la vue active si ce n'est pas une saisie en cours
-      if (currentView && document.activeElement.tagName !== 'INPUT'
-                       && document.activeElement.tagName !== 'TEXTAREA'
-                       && document.activeElement.tagName !== 'SELECT') {
-        go(currentView);
-      }
-    });
+    u.uid = user.uid;
+    u.email = user.email;
+    u.lastLogin = new Date().toLocaleString('fr-FR');
+    delete u.pass;                 // plus de mot de passe en clair pour ce compte
+    currentUser = u;
 
-    // Auth en temps réel (pour voir les nouveaux comptes créés par l'admin)
-    _authRef.on('value', snap => {
-      if (!snap.exists()) return;
-      const r = snap.val();
-      if (r._v === AUTH_VER) {
-        AUTH.users = r.users || [];
-        // Ne pas écraser AUTH.currentUser — géré par la session locale
-      }
-    });
+    _dataReady = true;             // chargement réussi : les écritures sont autorisées
+    saveAuth();
+
+    if (!_listenersOn) {
+      _listenersOn = true;
+      _dbRef.on('value', snap => {
+        if (!snap.exists()) return;
+        const r = snap.val();
+        DB.projets      = r.projets      || [];
+        DB.depenses     = r.depenses     || [];
+        DB.personnel    = r.personnel    || [];
+        DB.fournisseurs = r.fournisseurs || [];
+        DB.depots       = r.depots       || [];
+        updateBadges();
+        refreshSelects();
+        if (currentUser && currentView && document.activeElement.tagName !== 'INPUT'
+                         && document.activeElement.tagName !== 'TEXTAREA'
+                         && document.activeElement.tagName !== 'SELECT') {
+          go(currentView);
+        }
+      }, e => console.warn('Écoute DB :', e));
+      _authRef.on('value', snap => {
+        if (!snap.exists()) return;
+        const r = snap.val();
+        if (r._v === AUTH_VER) {
+          AUTH.users = Object.values(r.users || {});
+          if (currentUser) currentUser = AUTH.users.find(x => x && x.uid === currentUser.uid) || currentUser;
+        }
+      }, e => console.warn('Écoute comptes :', e));
+    }
+
+    document.getElementById('login-err').style.display = 'none';
+    document.getElementById('login-screen').style.display = 'none';
+    refreshSelects();
+    updateBadges();
+    applyAccess();
+    go('dashboard');
 
   } catch(e) {
     console.error('Erreur chargement Firebase :', e);
-    // Fallback localStorage si Firebase inaccessible
-    load();
-    loadAuthLocal();
-    ensureAdminUser();
+    _dataReady = false;            // aucune écriture ne sera envoyée
     const banner = document.createElement('div');
-    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#D97706;color:#fff;text-align:center;padding:8px 16px;font-size:.78rem;font-weight:600';
-    banner.innerHTML = '⚠️ Impossible de joindre Firebase — fonctionnement en mode local temporaire. '
+    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#B91C1C;color:#fff;text-align:center;padding:8px 16px;font-size:.78rem;font-weight:600';
+    banner.innerHTML = '⚠️ Impossible de lire la base Firebase (connexion ou droits). Aucune donnée n\'a été modifiée. '
       + '<button onclick="location.reload()" style="margin-left:10px;background:rgba(255,255,255,.25);border:none;color:#fff;padding:2px 10px;border-radius:4px;cursor:pointer;font-weight:700">Réessayer</button>';
     document.body.appendChild(banner);
   }
-
-  finishInit();
 }
 
 // Lancer l'application
