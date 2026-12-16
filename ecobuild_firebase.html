@@ -951,7 +951,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
   </div>
 
   <!-- Migration localStorage → Firebase -->
-  <div class="card no-print" id="migration-card" style="border:2px solid var(--ocre);background:var(--ocre-pale)">
+  <div class="card no-print" id="migration-card" style="display:none;border:2px solid var(--ocre);background:var(--ocre-pale)">
     <div class="card-head" style="background:var(--ocre-pale);border-bottom:1px solid var(--ocre-l)">
       <h3 style="color:var(--ocre)">📦 Migration des données locales vers Firebase</h3>
     </div>
@@ -3301,6 +3301,8 @@ function renderCharts() {
 //  MIGRATION localStorage → Firebase
 // ═══════════════════════════════════════════════
 async function migrateLocalToFirebase() {
+  alert('Migration désactivée : les données sont déjà sur Firebase. Une ancienne copie locale ne doit plus remplacer les données en ligne.');
+  return;
   if (!_dbRef || !_authRef) {
     alert('❌ Firebase n\'est pas connecté. Impossible de migrer les données.');
     return;
@@ -3418,7 +3420,7 @@ function finishInit() {
   const migCard = document.getElementById('migration-card');
   if (migCard) {
     const hasLocal = localStorage.getItem('ecobuild') || localStorage.getItem('eco_auth');
-    if (!hasLocal) migCard.style.display = 'none';
+    migCard.style.display = 'none'; // migration désactivée (incident du 16/12/2026)
   }
 }
 
