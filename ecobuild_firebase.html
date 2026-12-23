@@ -1172,10 +1172,63 @@ const today= () => new Date().toISOString().slice(0,10);
 function save() {
   if (_dbRef) {
     if (!_dataReady) { console.warn('Sauvegarde ignorée : données Firebase non chargées.'); return; }
-    _dbRef.set(DB).catch(e => console.warn('Firebase save DB :', e));
+    saveMerged();
   } else {
     try { localStorage.setItem('ecobuild', JSON.stringify(DB)); } catch(e) {}
   }
+}
+
+// Enregistrement par fusion : seules les fiches ajoutées, modifiées ou supprimées ici
+// sont appliquées aux données EN LIGNE. Les saisies des collègues ne sont jamais écrasées.
+const COLLS = ['projets','depenses','personnel','fournisseurs','depots'];
+let _base = {};   // dernier état connu de la base, pour repérer ce qui a changé ici
+const asList = v => Object.values(v || {}).filter(Boolean);
+function applyRemote(r) {
+  COLLS.forEach(c => { DB[c] = asList(r && r[c]); });
+  _base = JSON.parse(JSON.stringify(DB));
+}
+function computeChanges() {
+  const ch = {};
+  COLLS.forEach(c => {
+    const before = new Map(asList(_base[c]).map(x => [x.id, JSON.stringify(x)]));
+    const now = new Set(DB[c].map(x => x.id));
+    const put = [];
+    DB[c].forEach(x => {
+      if (!before.has(x.id)) {
+        if (currentUser && !x.par) x.par = currentUser.nom || currentUser.login || '';
+        put.push(JSON.parse(JSON.stringify(x)));
+      } else if (before.get(x.id) !== JSON.stringify(x)) {
+        put.push(JSON.parse(JSON.stringify(x)));
+      }
+    });
+    const del = [...before.keys()].filter(id => !now.has(id));
+    if (put.length || del.length) ch[c] = { put, del };
+  });
+  return ch;
+}
+function mergeChanges(remote, ch) {
+  const out = Object.assign({}, remote || {});
+  Object.keys(ch).forEach(c => {
+    const del = new Set(ch[c].del);
+    const list = asList(out[c]).filter(x => !del.has(x.id));
+    ch[c].put.forEach(x => {
+      const i = list.findIndex(y => y.id === x.id);
+      if (i >= 0) list[i] = x; else list.push(x);
+    });
+    out[c] = list;
+  });
+  return out;
+}
+function saveMerged() {
+  const ch = computeChanges();
+  if (!Object.keys(ch).length) return;
+  _base = JSON.parse(JSON.stringify(DB));
+  _dbRef.transaction(remote => mergeChanges(remote, ch)).then(res => {
+    if (!res.committed) throw new Error('non validé');
+  }).catch(e => {
+    console.error('Firebase save DB :', e);
+    alert('❌ Votre dernière saisie n\'a PAS été enregistrée en ligne.\nVérifiez la connexion, rechargez la page puis recommencez.\n\n(' + (e.message || e) + ')');
+  });
 }
 function load() {
   // Chargement synchrone (localStorage uniquement) — utilisé seulement si pas Firebase
@@ -1443,7 +1496,7 @@ function renderProjets(){
 
 function toggleProjet(id){const el=document.getElementById(id);if(el)el.classList.toggle('open');}
 function changeStatutProjet(id,s){if(!s||s==='Statut')return;const p=projetById(id);if(p){p.statut=s;save();renderProjets();}}
-function deleteProjet(id){if(confirm('Supprimer ce projet et toutes ses dépenses ?')){DB.projets=DB.projets.filter(p=>p.id!==id);DB.depenses=DB.depenses.filter(d=>d.projetId!==id);save();renderProjets();updateBadges();}}
+function deleteProjet(id){if(confirm('Supprimer ce projet et ses '+DB.depenses.filter(d=>d.projetId===id).length+' dépense(s), y compris celles saisies par vos collègues ?')){DB.projets=DB.projets.filter(p=>p.id!==id);DB.depenses=DB.depenses.filter(d=>d.projetId!==id);save();renderProjets();updateBadges();}}
 
 // ═══════════════════════════════════════════════
 //  DÉPENSES
@@ -1502,7 +1555,7 @@ function renderDepenses(){
       <td>${d.date}</td>
       <td><strong>${p?.ref||'—'}</strong><br><small style="color:var(--gris-l)">${p?.nom||'—'}</small></td>
       <td><span class="badge ${CATS[d.cat]?.cls||''}">${CATS[d.cat]?.label||d.cat}</span></td>
-      <td>${d.label}</td>
+      <td>${d.label}${d.par?`<br><small style="color:var(--gris-l)">saisi par ${d.par}</small>`:''}</td>
       <td class="tbl-num">${fmtN(d.qte)}</td>
       <td class="tbl-num">${fmtN(d.pu)}</td>
       <td class="tbl-num" style="font-weight:700">${fmtN(d.montant)}</td>
@@ -3489,12 +3542,7 @@ async function loadFromFirebase(user) {
     ]);
 
     if (dbSnap.exists() && dbSnap.val()) {
-      const remoteDB = dbSnap.val();
-      DB.projets      = remoteDB.projets      || [];
-      DB.depenses     = remoteDB.depenses     || [];
-      DB.personnel    = remoteDB.personnel    || [];
-      DB.fournisseurs = remoteDB.fournisseurs || [];
-      DB.depots       = remoteDB.depots       || [];
+      applyRemote(dbSnap.val());
     }
     if (authSnap.exists() && authSnap.val()) {
       const remoteAuth = authSnap.val();
@@ -3526,12 +3574,7 @@ async function loadFromFirebase(user) {
       _listenersOn = true;
       _dbRef.on('value', snap => {
         if (!snap.exists()) return;
-        const r = snap.val();
-        DB.projets      = r.projets      || [];
-        DB.depenses     = r.depenses     || [];
-        DB.personnel    = r.personnel    || [];
-        DB.fournisseurs = r.fournisseurs || [];
-        DB.depots       = r.depots       || [];
+        applyRemote(snap.val());
         updateBadges();
         refreshSelects();
         if (currentUser && currentView && document.activeElement.tagName !== 'INPUT'
