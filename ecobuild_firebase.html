@@ -436,12 +436,14 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
 <div class="topbar">
   <div class="page-title"><span id="page-title">Tableau de bord</span></div>
   <div class="tb-right">
+    <select id="projet-actif" onchange="changerProjet(this.value)" title="Projet affiché" style="max-width:260px;padding:6px 10px;border:2px solid var(--eco);border-radius:6px;font-weight:700;font-size:.78rem;color:var(--eco);background:#fff"></select>
     <div class="tb-badge" id="tb-badge">📊 Vue générale</div>
     <button class="btn btn-ocre btn-sm no-print" onclick="exportExcel()">📥 Export Excel</button>
     <button class="btn btn-eco btn-sm no-print" id="btn-action" onclick="btnAction()">＋ Nouveau</button>
   </div>
 </div>
 <div class="content">
+<div id="projet-note" class="no-print" style="display:none;background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:.8rem"></div>
 
 <!-- ════════════════════════════════
      DASHBOARD
@@ -451,7 +453,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
     <div class="kpi eco"><div class="kpi-label">Projets actifs</div><div class="kpi-val" id="d-projets">0</div><div class="kpi-sub">En cours</div></div>
     <div class="kpi ocre"><div class="kpi-label">Budget total</div><div class="kpi-val" id="d-budget">0</div><div class="kpi-sub">FCFA prévu</div></div>
     <div class="kpi rouge"><div class="kpi-label">Dépenses réelles</div><div class="kpi-val" id="d-depenses">0</div><div class="kpi-sub">FCFA engagé</div></div>
-    <div class="kpi bleu"><div class="kpi-label">Reste à dépenser</div><div class="kpi-val" id="d-reste">0</div><div class="kpi-sub">FCFA disponible</div></div>
+    <div class="kpi bleu"><div class="kpi-label">Reste à dépenser</div><div class="kpi-val" id="d-reste">0</div><div class="kpi-sub">FCFA (projets avec budget)</div></div>
     <div class="kpi violet"><div class="kpi-label">Projets dépassés</div><div class="kpi-val" id="d-depasse">0</div><div class="kpi-sub">Budget excédé</div></div>
   </div>
 
@@ -1001,6 +1003,11 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px" id="perm-checks"></div>
       </div>
 
+      <div style="margin:12px 0 6px;font-size:.68rem;font-weight:700;color:var(--gris);text-transform:uppercase;letter-spacing:.5px">
+        Projets visibles
+      </div>
+      <div id="np-projets" style="background:var(--ivoire);border:1px solid var(--border);border-radius:6px;padding:14px;font-size:.8rem"></div>
+
       <div style="margin-top:10px;font-size:.7rem;color:var(--gris-l)">
         💡 Sélectionnez un rôle pour pré-remplir les permissions, ou personnalisez manuellement.
       </div>
@@ -1014,17 +1021,17 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
   <!-- Liste des utilisateurs -->
   <div class="card">
     <div class="card-head"><h3>👥 Utilisateurs & permissions</h3></div>
-    <div class="card-body" style="padding:0">
+    <div class="card-body" style="padding:0;overflow-x:auto">
       <table class="tbl">
         <thead><tr>
-          <th>Nom</th><th>Login</th><th>Rôle</th>
+          <th>Nom</th><th>Login</th><th>Rôle</th><th>Projets visibles</th>
           <th>Dashboard</th><th>Projets</th><th>Dépenses</th>
           <th>Budget</th><th>Personnel</th><th>Fourn.</th>
           <th>Dépôts</th><th>Rapports</th><th>Export</th>
           <th class="no-print">Actions</th>
         </tr></thead>
         <tbody id="users-tbody">
-          <tr><td colspan="13" style="text-align:center;color:var(--gris-l);padding:24px">Aucun utilisateur</td></tr>
+          <tr><td colspan="14" style="text-align:center;color:var(--gris-l);padding:24px">Aucun utilisateur</td></tr>
         </tbody>
       </table>
     </div>
@@ -1168,6 +1175,62 @@ const fmtN = n => Math.round(n||0).toLocaleString('fr-FR');
 const uid  = () => Date.now()+Math.random().toString(36).slice(2,6);
 const today= () => new Date().toISOString().slice(0,10);
 
+// ═══ PROJETS INDÉPENDANTS ═══
+// V = ce que l'utilisateur a le droit de voir, limité au projet choisi en haut de l'écran.
+// DB = toute la base (sert uniquement à enregistrer). projetActif '' = vue d'ensemble.
+let projetActif = '';
+function peutVoirProjet(id) {
+  if (!currentUser) return false;
+  if (currentUser.role === 'admin' || currentUser.projets === '*') return true;
+  return Array.isArray(currentUser.projets) && currentUser.projets.includes(id);
+}
+function voitTout() { return !!currentUser && (currentUser.role === 'admin' || currentUser.projets === '*'); }
+function projetsAutorises() { return DB.projets.filter(p => peutVoirProjet(p.id)); }
+function dansVue(x) {
+  if (projetActif) return x.projetId === projetActif && peutVoirProjet(projetActif);
+  if (projetById(x.projetId)) return peutVoirProjet(x.projetId);
+  return voitTout();   // fiche sans projet : visible seulement par ceux qui voient tout
+}
+const V = {
+  get projets()      { return projetsAutorises().filter(p => !projetActif || p.id === projetActif); },
+  get depenses()     { return DB.depenses.filter(dansVue); },
+  get depots()       { return DB.depots.filter(dansVue); },
+  get personnel()    { return DB.personnel.filter(dansVue); },
+  get fournisseurs() { return currentUser ? DB.fournisseurs : []; },
+};
+const aBudget = p => (p.budgetTotal||0) > 0;
+const cleProjet = () => 'eco_projet_' + (currentUser ? currentUser.id : '');
+function choisirProjetInitial() {
+  const ps = projetsAutorises();
+  let memo = null; try { memo = localStorage.getItem(cleProjet()); } catch(e) {}
+  if (memo === '*' && ps.length > 1) projetActif = '';
+  else if (ps.some(p => p.id === memo)) projetActif = memo;
+  else projetActif = (ps.find(p => p.statut === 'En cours') || ps[0] || {id:''}).id;
+}
+function changerProjet(id) {
+  projetActif = id;
+  try { localStorage.setItem(cleProjet(), id || '*'); } catch(e) {}
+  go(currentView);
+}
+function majSelecteurProjet() {
+  const sel = document.getElementById('projet-actif'); if (!sel) return;
+  const ps = projetsAutorises();
+  if (projetActif && !ps.some(p => p.id === projetActif)) choisirProjetInitial();
+  if (!projetActif && ps.length === 1) projetActif = ps[0].id;
+  sel.innerHTML = ps.map(p => `<option value="${p.id}">${p.ref} — ${p.nom}</option>`).join('')
+    + (ps.length > 1 ? '<option value="">🌐 Tous les projets (vue d\'ensemble)</option>' : '')
+    + (!ps.length ? '<option value="">Aucun projet</option>' : '');
+  sel.value = projetActif;
+  const note = document.getElementById('projet-note'); if (!note) return;
+  let msg = '';
+  if (currentUser && !ps.length && !voitTout()) msg = '🔒 Aucun projet ne vous est encore attribué. Demandez à l\'administrateur de vous donner accès à votre projet.';
+  else if (isAdmin()) {
+    const sans = AUTH.users.filter(u => u && u.active && u.role !== 'admin' && u.projets !== '*' && !(u.projets||[]).length);
+    if (sans.length) msg = '⚠️ Sans projet attribué, ces utilisateurs ne voient rien : ' + sans.map(u => u.nom).join(', ') + '. Allez dans « Accès & Utilisateurs », cochez leurs projets, puis 💾.';
+  }
+  note.textContent = msg; note.style.display = msg ? 'block' : 'none';
+}
+
 // save() / load() : Firebase en priorité, localStorage en fallback
 function save() {
   if (_dbRef) {
@@ -1284,28 +1347,26 @@ function btnAction(){
 }
 
 function updateBadges(){
-  document.getElementById('nb-projets').textContent=DB.projets.length;
-  document.getElementById('nb-dep').textContent=DB.depenses.length;
-  document.getElementById('nb-pers').textContent=DB.personnel.length;
-  document.getElementById('nb-four').textContent=DB.fournisseurs.length;
-  document.getElementById('nb-dep-tr').textContent=DB.depots.length;
+  document.getElementById('nb-projets').textContent=V.projets.length;
+  document.getElementById('nb-dep').textContent=V.depenses.length;
+  document.getElementById('nb-pers').textContent=V.personnel.length;
+  document.getElementById('nb-four').textContent=V.fournisseurs.length;
+  document.getElementById('nb-dep-tr').textContent=V.depots.length;
 }
 
 function refreshSelects(){
-  const opts=DB.projets.map(p=>`<option value="${p.id}">${p.ref} — ${p.nom}</option>`).join('');
-  const empty='<option value="">-- Sélectionner --</option>';
-  ['dep-projet','bud-projet','pers-projet','dc-projet','dh-projet'].forEach(id=>{
+  majSelecteurProjet();
+  const opts=V.projets.map(p=>`<option value="${p.id}">${p.ref} — ${p.nom}</option>`).join('');
+  const remplir=(id,vide,html,defaut)=>{
     const el=document.getElementById(id);if(!el)return;
-    el.innerHTML=(id==='bud-projet'?'<option value="">Tous les projets</option>':empty)+opts;
-  });
-  // Filtre dépôts
-  const dfp=document.getElementById('df-projet');
-  if(dfp)dfp.innerHTML='<option value="">Tous</option>'+opts;
-  const fOpts=DB.fournisseurs.map(f=>`<option value="${f.id}">${f.nom}</option>`).join('');
-  const fd=document.getElementById('dep-four');if(fd)fd.innerHTML='<option value="">-- Fournisseur --</option>'+fOpts;
-  // Filtre dépenses
-  const fp=document.getElementById('f-projet');
-  if(fp)fp.innerHTML='<option value="">Tous</option>'+opts;
+    const avant=el.value;
+    el.innerHTML=(vide===null?'':`<option value="">${vide}</option>`)+html;
+    el.value=avant;
+    if(el.selectedIndex<0||(!el.value&&defaut)) el.value=defaut||'';
+  };
+  ['dep-projet','pers-projet','dc-projet','dh-projet'].forEach(id=>remplir(id,'-- Sélectionner --',opts,projetActif));
+  ['bud-projet','f-projet','df-projet'].forEach(id=>remplir(id,projetActif?null:'Tous les projets',opts,projetActif));
+  remplir('dep-four','-- Fournisseur --',V.fournisseurs.map(f=>`<option value="${f.id}">${f.nom}</option>`).join(''),'');
 }
 
 function projetById(id){return DB.projets.find(p=>p.id===id);}
@@ -1315,35 +1376,36 @@ function fourById(id){return DB.fournisseurs.find(f=>f.id===id);}
 //  DASHBOARD
 // ═══════════════════════════════════════════════
 function renderDashboard(){
-  const projetsActifs=DB.projets.filter(p=>p.statut==='En cours').length;
-  const budgetTotal=DB.projets.reduce((s,p)=>s+p.budgetTotal,0);
-  const depTotal=DB.depenses.reduce((s,d)=>s+d.montant,0);
-  const reste=budgetTotal-depTotal;
-  const depasses=DB.projets.filter(p=>{
-    const dep=DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
-    return dep>p.budgetTotal;
+  const projetsActifs=V.projets.filter(p=>p.statut==='En cours').length;
+  const budgetTotal=V.projets.reduce((s,p)=>s+p.budgetTotal,0);
+  const depTotal=V.depenses.reduce((s,d)=>s+d.montant,0);
+  const avecBudget=V.projets.filter(aBudget);
+  const reste=avecBudget.reduce((s,p)=>s+p.budgetTotal-V.depenses.filter(d=>d.projetId===p.id).reduce((t,d)=>t+d.montant,0),0);
+  const depasses=V.projets.filter(p=>{
+    const dep=V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+    return aBudget(p)&&dep>p.budgetTotal;
   }).length;
   document.getElementById('d-projets').textContent=projetsActifs;
-  document.getElementById('d-budget').textContent=fmtN(budgetTotal);
+  document.getElementById('d-budget').textContent=avecBudget.length?fmtN(budgetTotal):'Non défini';
   document.getElementById('d-depenses').textContent=fmtN(depTotal);
-  document.getElementById('d-reste').textContent=fmtN(reste);
+  document.getElementById('d-reste').textContent=avecBudget.length?fmtN(reste):'—';
   document.getElementById('d-depasse').textContent=depasses;
 
   // Projets en cours
   const pl=document.getElementById('d-projets-list');
-  const enc=DB.projets.filter(p=>p.statut==='En cours').slice(0,4);
+  const enc=V.projets.filter(p=>p.statut==='En cours').slice(0,4);
   if(!enc.length){pl.innerHTML='<p style="color:var(--gris-l);font-size:.8rem">Aucun projet en cours.</p>';}
   else pl.innerHTML=enc.map(p=>{
-    const dep=DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+    const dep=V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
     const pct=p.budgetTotal?Math.min(100,Math.round(dep/p.budgetTotal*100)):0;
-    const over=dep>p.budgetTotal;
+    const over=aBudget(p)&&dep>p.budgetTotal;
     return `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
       <div style="display:flex;justify-content:space-between;font-size:.8rem;margin-bottom:4px">
         <strong>${p.ref} — ${p.nom}</strong>
         <span style="color:${over?'var(--rouge)':'var(--eco)'};font-weight:700">${pct}%</span>
       </div>
       <div class="prog-wrap"><div class="prog-fill ${over?'pf-rouge':'pf-eco'}" style="width:${pct}%"></div></div>
-      <div style="font-size:.7rem;color:var(--gris-l);margin-top:3px">${fmtN(dep)} / ${fmtN(p.budgetTotal)} FCFA</div>
+      <div style="font-size:.7rem;color:var(--gris-l);margin-top:3px">${fmtN(dep)} / ${aBudget(p)?fmtN(p.budgetTotal)+' FCFA':'budget non défini'}</div>
     </div>`;
   }).join('');
 
@@ -1359,10 +1421,10 @@ function renderDashboard(){
 
   // Alertes dépassement
   const al=document.getElementById('d-alertes');
-  const deps2=DB.projets.filter(p=>{const d=DB.depenses.filter(x=>x.projetId===p.id).reduce((s,x)=>s+x.montant,0);return d>p.budgetTotal&&p.budgetTotal>0;});
+  const deps2=V.projets.filter(p=>{const d=V.depenses.filter(x=>x.projetId===p.id).reduce((s,x)=>s+x.montant,0);return d>p.budgetTotal&&p.budgetTotal>0;});
   if(!deps2.length){al.innerHTML='<p style="color:var(--gris-l);font-size:.8rem">✅ Aucun dépassement budgétaire.</p>';}
   else al.innerHTML=deps2.map(p=>{
-    const d=DB.depenses.filter(x=>x.projetId===p.id).reduce((s,x)=>s+x.montant,0);
+    const d=V.depenses.filter(x=>x.projetId===p.id).reduce((s,x)=>s+x.montant,0);
     const ecart=d-p.budgetTotal;
     return `<div style="padding:8px;background:var(--rouge-l);border-radius:5px;margin-bottom:6px;font-size:.78rem">
       <strong style="color:var(--rouge)">${p.ref} — ${p.nom}</strong><br>
@@ -1371,8 +1433,8 @@ function renderDashboard(){
   }).join('');
 
   // Widget dépôts trésorerie sur dashboard
-  const depTotCompte=DB.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0);
-  const depTotCash=DB.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0);
+  const depTotCompte=V.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0);
+  const depTotCash=V.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0);
   const solde=(depTotCompte+depTotCash)-depTotal;
   // Injecter dans le dashboard si le widget existe
   const wTr=document.getElementById('d-tresorerie');
@@ -1393,7 +1455,7 @@ function renderDashboard(){
     </div>`;
   const catEl=document.getElementById('d-categories');
   const catTotaux={mo:0,mat:0,ss:0,eq:0,fg:0};
-  DB.depenses.forEach(d=>{if(catTotaux[d.cat]!==undefined)catTotaux[d.cat]+=d.montant;});
+  V.depenses.forEach(d=>{if(catTotaux[d.cat]!==undefined)catTotaux[d.cat]+=d.montant;});
   const total=Object.values(catTotaux).reduce((a,b)=>a+b,0)||1;
   // Graphiques — rendu différé pour laisser le DOM se stabiliser
   setTimeout(renderCharts, 80);
@@ -1410,8 +1472,9 @@ function addProjet(){
   const bss=parseFloat(document.getElementById('b-ss').value)||0;
   const beq=parseFloat(document.getElementById('b-eq').value)||0;
   const bfg=parseFloat(document.getElementById('b-fg').value)||0;
+  const nouvelId=uid();
   DB.projets.push({
-    id:uid(),
+    id:nouvelId,
     ref:document.getElementById('p-ref').value.trim()||'ECO-'+Date.now(),
     nom,type:document.getElementById('p-type').value,
     moa:document.getElementById('p-moa').value,
@@ -1427,17 +1490,20 @@ function addProjet(){
   });
   ['p-ref','p-nom','p-moa','p-lieu','p-chef','p-debut','p-fin','p-desc'].forEach(id=>document.getElementById(id).value='');
   ['b-mo','b-mat','b-ss','b-eq','b-fg'].forEach(id=>document.getElementById(id).value='0');
-  save();renderProjets();refreshSelects();updateBadges();
+  save();
+  if(currentUser&&!voitTout()){ currentUser.projets=[...(currentUser.projets||[]),nouvelId]; saveAuth(); }
+  if(projetActif) projetActif=nouvelId;
+  refreshSelects();renderProjets();updateBadges();
   if(currentView==='dashboard') setTimeout(renderCharts,80);
 }
 
 function renderProjets(){
   const el=document.getElementById('projets-list');
-  if(!DB.projets.length){
+  if(!V.projets.length){
     el.innerHTML='<div style="text-align:center;padding:30px;color:var(--gris-l);font-size:.82rem"><div style="font-size:2.5rem;margin-bottom:8px">🏗️</div>Aucun projet créé.</div>';return;
   }
-  el.innerHTML=DB.projets.map(p=>{
-    const dep=DB.depenses.filter(d=>d.projetId===p.id);
+  el.innerHTML=V.projets.map(p=>{
+    const dep=V.depenses.filter(d=>d.projetId===p.id);
     const depTotal=dep.reduce((s,d)=>s+d.montant,0);
     const pct=p.budgetTotal?Math.min(200,Math.round(depTotal/p.budgetTotal*100)):0;
     const over=depTotal>p.budgetTotal&&p.budgetTotal>0;
@@ -1454,7 +1520,7 @@ function renderProjets(){
         </div>
         <div style="display:flex;align-items:center;gap:10px">
           <div style="text-align:right;min-width:120px">
-            <div style="font-size:.78rem;font-weight:700;color:${over?'var(--rouge)':'var(--eco)'}">${fmtN(depTotal)} / ${fmtN(p.budgetTotal)} FCFA</div>
+            <div style="font-size:.78rem;font-weight:700;color:${over?'var(--rouge)':'var(--eco)'}">${fmtN(depTotal)} / ${aBudget(p)?fmtN(p.budgetTotal)+' FCFA':'budget non défini'}</div>
             <div style="font-size:.65rem;color:var(--gris-l)">${pct}% exécuté</div>
           </div>
           <span class="badge b-${p.statut==='En cours'?'encours':p.statut==='Terminé'?'termine':p.statut==='Planifié'?'planifie':'suspendu'}">${p.statut}</span>
@@ -1473,7 +1539,7 @@ function renderProjets(){
         <div class="pc-stats">
           <div class="pc-stat"><div class="pc-stat-val">${fmtN(p.budgetTotal)}</div><div class="pc-stat-lbl">Budget FCFA</div></div>
           <div class="pc-stat"><div class="pc-stat-val" style="color:${over?'var(--rouge)':'var(--nuit)'}">${fmtN(depTotal)}</div><div class="pc-stat-lbl">Dépensé FCFA</div></div>
-          <div class="pc-stat"><div class="pc-stat-val" style="color:${over?'var(--rouge)':'var(--eco)'}">${fmtN(p.budgetTotal-depTotal)}</div><div class="pc-stat-lbl">Reste FCFA</div></div>
+          <div class="pc-stat"><div class="pc-stat-val" style="color:${over?'var(--rouge)':'var(--eco)'}">${aBudget(p)?fmtN(p.budgetTotal-depTotal):'—'}</div><div class="pc-stat-lbl">Reste FCFA</div></div>
           <div class="pc-stat"><div class="pc-stat-val">${dep.length}</div><div class="pc-stat-lbl">Dépenses saisies</div></div>
         </div>
         <div class="prog-wrap" style="margin-bottom:10px">
@@ -1496,7 +1562,7 @@ function renderProjets(){
 
 function toggleProjet(id){const el=document.getElementById(id);if(el)el.classList.toggle('open');}
 function changeStatutProjet(id,s){if(!s||s==='Statut')return;const p=projetById(id);if(p){p.statut=s;save();renderProjets();}}
-function deleteProjet(id){if(confirm('Supprimer ce projet et ses '+DB.depenses.filter(d=>d.projetId===id).length+' dépense(s), y compris celles saisies par vos collègues ?')){DB.projets=DB.projets.filter(p=>p.id!==id);DB.depenses=DB.depenses.filter(d=>d.projetId!==id);save();renderProjets();updateBadges();}}
+function deleteProjet(id){if(confirm('Supprimer ce projet et ses '+DB.depenses.filter(d=>d.projetId===id).length+' dépense(s), y compris celles saisies par vos collègues ?')){DB.projets=DB.projets.filter(p=>p.id!==id);DB.depenses=DB.depenses.filter(d=>d.projetId!==id);save();refreshSelects();renderProjets();updateBadges();}}
 
 // ═══════════════════════════════════════════════
 //  DÉPENSES
@@ -1577,16 +1643,16 @@ function deleteDep(id){if(confirm('Supprimer cette dépense ?')){DB.depenses=DB.
 function renderBudget(){
   const selId=document.getElementById('bud-projet')?.value||'';
   const el=document.getElementById('budget-content');
-  const projets=selId?DB.projets.filter(p=>p.id===selId):DB.projets;
+  const projets=selId?V.projets.filter(p=>p.id===selId):V.projets;
   if(!projets.length){el.innerHTML='<p style="color:var(--gris-l);font-size:.82rem;text-align:center;padding:30px">Aucun projet.</p>';return;}
 
   el.innerHTML=projets.map(p=>{
-    const dep=DB.depenses.filter(d=>d.projetId===p.id);
+    const dep=V.depenses.filter(d=>d.projetId===p.id);
     const depTotal=dep.reduce((s,d)=>s+d.montant,0);
     const depByCat={mo:0,mat:0,ss:0,eq:0,fg:0};
     dep.forEach(d=>{if(depByCat[d.cat]!==undefined)depByCat[d.cat]+=d.montant;});
     const pct=p.budgetTotal?Math.min(200,Math.round(depTotal/p.budgetTotal*100)):0;
-    const over=depTotal>p.budgetTotal;
+    const over=aBudget(p)&&depTotal>p.budgetTotal;
 
     const rows=Object.entries(CATS).map(([k,c])=>{
       const bud=p.budget[k]||0;
@@ -1597,7 +1663,7 @@ function renderBudget(){
         <td><span class="badge ${c.cls}">${c.label}</span></td>
         <td class="tbl-num">${fmtN(bud)}</td>
         <td class="tbl-num">${fmtN(real)}</td>
-        <td class="tbl-num" style="color:${ecart<0?'var(--rouge)':'var(--eco)'};font-weight:700">${ecart>=0?'+':''}${fmtN(ecart)}</td>
+        <td class="tbl-num" style="color:${aBudget(p)&&ecart<0?'var(--rouge)':'var(--eco)'};font-weight:700">${aBudget(p)?(ecart>=0?'+':'')+fmtN(ecart):'—'}</td>
         <td>
           <div style="display:flex;align-items:center;gap:6px">
             <div class="prog-wrap" style="flex:1"><div class="prog-fill ${pctCat>100?'pf-rouge':pctCat>80?'pf-ocre':'pf-eco'}" style="width:${Math.min(100,pctCat)}%"></div></div>
@@ -1614,7 +1680,7 @@ function renderBudget(){
           <div style="font-size:.7rem;color:var(--gris-l);margin-top:2px">${p.type} · ${p.lieu||'—'} · ${p.debut||'?'} → ${p.fin||'?'}</div>
         </div>
         <div style="text-align:right">
-          <div style="font-size:.85rem;font-weight:700;color:${over?'#FCA5A5':'#6EE7B7'}">${fmtN(depTotal)} / ${fmtN(p.budgetTotal)} FCFA</div>
+          <div style="font-size:.85rem;font-weight:700;color:${over?'#FCA5A5':'#6EE7B7'}">${fmtN(depTotal)} / ${aBudget(p)?fmtN(p.budgetTotal)+' FCFA':'budget non défini'}</div>
           <div style="font-size:.65rem;color:var(--gris-l)">${pct}% consommé${over?' ⚠️ DÉPASSEMENT':''}</div>
         </div>
       </div>
@@ -1626,7 +1692,7 @@ function renderBudget(){
             <td style="font-weight:700;font-size:.82rem">TOTAL</td>
             <td class="tbl-num" style="font-weight:700">${fmtN(p.budgetTotal)}</td>
             <td class="tbl-num" style="font-weight:700;color:${over?'var(--rouge)':'var(--eco)'}">${fmtN(depTotal)}</td>
-            <td class="tbl-num" style="font-weight:700;color:${p.budgetTotal-depTotal<0?'var(--rouge)':'var(--eco)'}">${p.budgetTotal-depTotal>=0?'+':''}${fmtN(p.budgetTotal-depTotal)}</td>
+            <td class="tbl-num" style="font-weight:700;color:${over?'var(--rouge)':'var(--eco)'}">${aBudget(p)?(p.budgetTotal-depTotal>=0?'+':'')+fmtN(p.budgetTotal-depTotal):'—'}</td>
             <td>
               <div style="display:flex;align-items:center;gap:6px">
                 <div class="prog-wrap" style="flex:1"><div class="prog-fill ${over?'pf-rouge':'pf-eco'}" style="width:${Math.min(100,pct)}%"></div></div>
@@ -1685,9 +1751,9 @@ function addPersonnel(){
 }
 function renderPersonnel(){
   const tb=document.getElementById('pers-tbody');
-  document.getElementById('pers-count').textContent=DB.personnel.length+' agent(s)';
-  if(!DB.personnel.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--gris-l);padding:24px">Aucun agent</td></tr>';return;}
-  tb.innerHTML=DB.personnel.map(p=>`<tr>
+  document.getElementById('pers-count').textContent=V.personnel.length+' agent(s)';
+  if(!V.personnel.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--gris-l);padding:24px">Aucun agent</td></tr>';return;}
+  tb.innerHTML=V.personnel.map(p=>`<tr>
     <td><strong>${p.nom}</strong></td>
     <td>${p.fon}</td><td>${p.tel||'—'}</td>
     <td>${projetById(p.projetId)?.ref||'—'}</td>
@@ -1711,10 +1777,10 @@ function addFournisseur(){
 }
 function renderFournisseurs(){
   const tb=document.getElementById('four-tbody');
-  document.getElementById('four-count').textContent=DB.fournisseurs.length+' fournisseur(s)';
-  if(!DB.fournisseurs.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--gris-l);padding:24px">Aucun fournisseur</td></tr>';return;}
-  tb.innerHTML=DB.fournisseurs.map(f=>{
-    const mtt=DB.depenses.filter(d=>d.fourId===f.id).reduce((s,d)=>s+d.montant,0);
+  document.getElementById('four-count').textContent=V.fournisseurs.length+' fournisseur(s)';
+  if(!V.fournisseurs.length){tb.innerHTML='<tr><td colspan="7" style="text-align:center;color:var(--gris-l);padding:24px">Aucun fournisseur</td></tr>';return;}
+  tb.innerHTML=V.fournisseurs.map(f=>{
+    const mtt=V.depenses.filter(d=>d.fourId===f.id).reduce((s,d)=>s+d.montant,0);
     return `<tr>
       <td><strong>${f.nom}</strong></td><td>${f.spec}</td>
       <td>${f.contact||'—'}</td><td>${f.tel||'—'}</td><td>${f.ville||'—'}</td>
@@ -1732,11 +1798,12 @@ function deleteFour(id){if(confirm('Supprimer ?')){DB.fournisseurs=DB.fournisseu
 //  RAPPORTS
 // ═══════════════════════════════════════════════
 function renderRapports(){
-  const budgetTotal=DB.projets.reduce((s,p)=>s+p.budgetTotal,0);
-  const depTotal=DB.depenses.reduce((s,d)=>s+d.montant,0);
-  const taux=budgetTotal?Math.round(depTotal/budgetTotal*100):0;
-  const term=DB.projets.filter(p=>p.statut==='Terminé').length;
-  const pers=DB.personnel.filter(p=>p.statut==='Actif').length;
+  const budgetTotal=V.projets.reduce((s,p)=>s+p.budgetTotal,0);
+  const depTotal=V.depenses.reduce((s,d)=>s+d.montant,0);
+  const depBud=V.projets.filter(aBudget).reduce((s,p)=>s+V.depenses.filter(d=>d.projetId===p.id).reduce((t,d)=>t+d.montant,0),0);
+  const taux=budgetTotal?Math.round(depBud/budgetTotal*100):0;
+  const term=V.projets.filter(p=>p.statut==='Terminé').length;
+  const pers=V.personnel.filter(p=>p.statut==='Actif').length;
   document.getElementById('r-bud').textContent=fmtN(budgetTotal);
   document.getElementById('r-dep').textContent=fmtN(depTotal);
   document.getElementById('r-taux').textContent=taux+'%';
@@ -1745,24 +1812,24 @@ function renderRapports(){
 
   // Budget vs Réel
   const bvr=document.getElementById('r-bvr');
-  if(!DB.projets.length){bvr.innerHTML='<p style="color:var(--gris-l);font-size:.8rem">Aucune donnée.</p>';}
-  else bvr.innerHTML=DB.projets.map(p=>{
-    const dep=DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+  if(!V.projets.length){bvr.innerHTML='<p style="color:var(--gris-l);font-size:.8rem">Aucune donnée.</p>';}
+  else bvr.innerHTML=V.projets.map(p=>{
+    const dep=V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
     const pct=p.budgetTotal?Math.min(100,Math.round(dep/p.budgetTotal*100)):0;
-    const over=dep>p.budgetTotal;
+    const over=aBudget(p)&&dep>p.budgetTotal;
     return `<div style="margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;font-size:.78rem;margin-bottom:3px">
         <span><strong>${p.ref}</strong> ${p.nom}</span>
         <span style="color:${over?'var(--rouge)':'var(--eco)'};font-weight:700">${pct}%</span>
       </div>
       <div class="prog-wrap"><div class="prog-fill ${over?'pf-rouge':'pf-eco'}" style="width:${Math.min(100,pct)}%"></div></div>
-      <div style="font-size:.67rem;color:var(--gris-l);margin-top:2px">${fmtN(dep)} / ${fmtN(p.budgetTotal)} FCFA</div>
+      <div style="font-size:.67rem;color:var(--gris-l);margin-top:2px">${fmtN(dep)} / ${aBudget(p)?fmtN(p.budgetTotal)+' FCFA':'budget non défini'}</div>
     </div>`;
   }).join('');
 
   // Cats
   const catTotaux={mo:0,mat:0,ss:0,eq:0,fg:0};
-  DB.depenses.forEach(d=>{if(catTotaux[d.cat]!==undefined)catTotaux[d.cat]+=d.montant;});
+  V.depenses.forEach(d=>{if(catTotaux[d.cat]!==undefined)catTotaux[d.cat]+=d.montant;});
   const maxCat=Math.max(...Object.values(catTotaux),1);
   document.getElementById('r-cats').innerHTML=Object.entries(catTotaux).map(([k,v])=>`
     <div style="margin-bottom:9px">
@@ -1775,7 +1842,7 @@ function renderRapports(){
 
   // Top fournisseurs
   const fourTot={};
-  DB.depenses.forEach(d=>{if(d.fourNom&&d.fourNom!=='—')fourTot[d.fourNom]=(fourTot[d.fourNom]||0)+d.montant;});
+  V.depenses.forEach(d=>{if(d.fourNom&&d.fourNom!=='—')fourTot[d.fourNom]=(fourTot[d.fourNom]||0)+d.montant;});
   const sorted=Object.entries(fourTot).sort((a,b)=>b[1]-a[1]).slice(0,6);
   const maxF=sorted[0]?.[1]||1;
   document.getElementById('r-fours').innerHTML=sorted.length?sorted.map(([n,v])=>`
@@ -1786,7 +1853,7 @@ function renderRapports(){
 
   // Dépenses par mois
   const mois={};
-  DB.depenses.forEach(d=>{const m=d.date?.slice(0,7)||'?';mois[m]=(mois[m]||0)+d.montant;});
+  V.depenses.forEach(d=>{const m=d.date?.slice(0,7)||'?';mois[m]=(mois[m]||0)+d.montant;});
   const sortedM=Object.entries(mois).sort();
   const maxM=sortedM.reduce((m,x)=>Math.max(m,x[1]),1);
   document.getElementById('r-mois').innerHTML=sortedM.length?sortedM.map(([m,v])=>`
@@ -1814,11 +1881,11 @@ function exportExcelProjet(pid){
   }
   loadSheetJS(()=>{
     const wb=XLSX.utils.book_new();
-    const projets=pid?DB.projets.filter(p=>p.id===pid):DB.projets;
+    const projets=pid?V.projets.filter(p=>p.id===pid):V.projets;
     if(!projets.length){alert('Aucun projet sélectionné.');return;}
 
     projets.forEach(p=>{
-      const dep=DB.depenses.filter(d=>d.projetId===p.id);
+      const dep=V.depenses.filter(d=>d.projetId===p.id);
 
       // ── Feuille 1 : Budget vs Réel ──
       const depByCat={mo:0,mat:0,ss:0,eq:0,fg:0};
@@ -1893,28 +1960,28 @@ function exportExcelProjet(pid){
       [],
       ['Projet','Type','Chef','Budget total','Dépensé','Écart','%','Statut'],
       ...DB.projets.map(p=>{
-        const dep=DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
-        return[p.nom,p.type,p.chef||'—',p.budgetTotal,dep,p.budgetTotal-dep,
+        const dep=V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+        return[p.nom,p.type,p.chef||'—',p.budgetTotal,dep,aBudget(p)?p.budgetTotal-dep:'Budget non défini',
           p.budgetTotal?dep/p.budgetTotal:0,p.statut];
       }),
       [],
       ['TOTAL','','',
-        DB.projets.reduce((s,p)=>s+p.budgetTotal,0),
-        DB.depenses.reduce((s,d)=>s+d.montant,0),
-        DB.projets.reduce((s,p)=>s+p.budgetTotal,0)-DB.depenses.reduce((s,d)=>s+d.montant,0),
+        V.projets.reduce((s,p)=>s+p.budgetTotal,0),
+        V.depenses.reduce((s,d)=>s+d.montant,0),
+        V.projets.filter(aBudget).reduce((s,p)=>s+p.budgetTotal-V.depenses.filter(d=>d.projetId===p.id).reduce((t,d)=>t+d.montant,0),0),
         '',''],
     ];
     const wsSynth=XLSX.utils.aoa_to_sheet(synthRows);
     wsSynth['!cols']=[{wch:28},{wch:16},{wch:18},{wch:16},{wch:14},{wch:14},{wch:10},{wch:12}];
     wsSynth['!merges']=[{s:{r:0,c:0},e:{r:0,c:7}}];
-    XLSX.utils.book_append_sheet(wb,wsSynth,'Synthese_Globale');
+    if(!pid) XLSX.utils.book_append_sheet(wb,wsSynth,'Synthese_Globale');
 
-    const fname=pid?`Ecobuild_${DB.projets.find(p=>p.id===pid)?.ref||'projet'}_rapport.xlsx`:'Ecobuild_rapport_complet.xlsx';
+    const fname=pid?`Ecobuild_${V.projets.find(p=>p.id===pid)?.ref||'projet'}_rapport.xlsx`:'Ecobuild_rapport_complet.xlsx';
     XLSX.writeFile(wb,fname);
   });
 }
 
-function exportExcel(){ exportExcelProjet(''); }
+function exportExcel(){ exportExcelProjet(projetActif); }
 
 // ═══════════════════════════════════════════════
 //  DÉPÔTS
@@ -1999,7 +2066,7 @@ function renderDepots() {
   const totAll  = totComp+totCash;
 
   // KPIs
-  const allDep = DB.depots;
+  const allDep = V.depots;
   document.getElementById('tr-total').textContent   = fmtN(allDep.reduce((s,d)=>s+d.montant,0));
   document.getElementById('tr-compte').textContent  = fmtN(allDep.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0));
   document.getElementById('tr-cash').textContent    = fmtN(allDep.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0));
@@ -2048,15 +2115,15 @@ function renderDepots() {
 
   // Synthèse par projet
   const tb = document.getElementById('synth-depots-tbody');
-  const projetsSynt = DB.projets.length ? DB.projets : [];
+  const projetsSynt = V.projets.length ? V.projets : [];
   if (!projetsSynt.length) {
     tb.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--gris-l);padding:20px">Aucun projet.</td></tr>';
   } else {
     tb.innerHTML = projetsSynt.map(p=>{
-      const dComp = DB.depots.filter(d=>d.projetId===p.id&&d.type==='compte').reduce((s,d)=>s+d.montant,0);
-      const dCash = DB.depots.filter(d=>d.projetId===p.id&&d.type==='cash').reduce((s,d)=>s+d.montant,0);
+      const dComp = V.depots.filter(d=>d.projetId===p.id&&d.type==='compte').reduce((s,d)=>s+d.montant,0);
+      const dCash = V.depots.filter(d=>d.projetId===p.id&&d.type==='cash').reduce((s,d)=>s+d.montant,0);
       const total = dComp+dCash;
-      const dep   = DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+      const dep   = V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
       const solde = total-dep;
       return `<tr>
         <td><strong>${p.ref}</strong><br><small style="color:var(--gris-l)">${p.nom}</small></td>
@@ -2068,9 +2135,9 @@ function renderDepots() {
       </tr>`;
     }).join('');
     // Ligne total
-    const totDComp=DB.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0);
-    const totDCash=DB.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0);
-    const totDep=DB.depenses.reduce((s,d)=>s+d.montant,0);
+    const totDComp=V.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0);
+    const totDCash=V.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0);
+    const totDep=V.depenses.reduce((s,d)=>s+d.montant,0);
     const soldeGlob=totDComp+totDCash-totDep;
     tb.innerHTML+=`<tr style="background:var(--eco-xl);font-weight:700">
       <td>TOTAL</td>
@@ -2105,7 +2172,7 @@ function exportExcelDepots() {
         d.origine||'—', d.piece||'—', d.obs||'—'
       ]),
       [],
-      ['','TOTAL',DB.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0),'','','','','',''],
+      ['','TOTAL',V.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0),'','','','','',''],
     ];
     const ws1 = XLSX.utils.aoa_to_sheet(rowsComp);
     ws1['!cols']=[{wch:12},{wch:16},{wch:18},{wch:14},{wch:18},{wch:18},{wch:22},{wch:14},{wch:22}];
@@ -2124,7 +2191,7 @@ function exportExcelDepots() {
         d.origine||'—', d.piece||'—', d.obs||'—'
       ]),
       [],
-      ['','TOTAL',DB.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0),'','','',''],
+      ['','TOTAL',V.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0),'','','',''],
     ];
     const ws2 = XLSX.utils.aoa_to_sheet(rowsCash);
     ws2['!cols']=[{wch:12},{wch:16},{wch:20},{wch:18},{wch:22},{wch:14},{wch:22}];
@@ -2138,18 +2205,18 @@ function exportExcelDepots() {
       [],
       ['Projet','Réf','Dépôts compte (FCFA)','Dépôts cash (FCFA)','Total déposé','Dépenses réelles','Solde trésorerie'],
       ...DB.projets.map(p=>{
-        const dc=DB.depots.filter(d=>d.projetId===p.id&&d.type==='compte').reduce((s,d)=>s+d.montant,0);
-        const dh=DB.depots.filter(d=>d.projetId===p.id&&d.type==='cash').reduce((s,d)=>s+d.montant,0);
-        const dep=DB.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
+        const dc=V.depots.filter(d=>d.projetId===p.id&&d.type==='compte').reduce((s,d)=>s+d.montant,0);
+        const dh=V.depots.filter(d=>d.projetId===p.id&&d.type==='cash').reduce((s,d)=>s+d.montant,0);
+        const dep=V.depenses.filter(d=>d.projetId===p.id).reduce((s,d)=>s+d.montant,0);
         return [p.nom,p.ref,dc,dh,dc+dh,dep,(dc+dh)-dep];
       }),
       [],
       ['TOTAL','',
-        DB.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0),
-        DB.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0),
-        DB.depots.reduce((s,d)=>s+d.montant,0),
-        DB.depenses.reduce((s,d)=>s+d.montant,0),
-        DB.depots.reduce((s,d)=>s+d.montant,0)-DB.depenses.reduce((s,d)=>s+d.montant,0)
+        V.depots.filter(d=>d.type==='compte').reduce((s,d)=>s+d.montant,0),
+        V.depots.filter(d=>d.type==='cash').reduce((s,d)=>s+d.montant,0),
+        V.depots.reduce((s,d)=>s+d.montant,0),
+        V.depenses.reduce((s,d)=>s+d.montant,0),
+        V.depots.reduce((s,d)=>s+d.montant,0)-V.depenses.reduce((s,d)=>s+d.montant,0)
       ],
     ];
     const ws3 = XLSX.utils.aoa_to_sheet(rowsSynth);
@@ -2417,6 +2484,9 @@ function applyAccess() {
     adminBtn.style.display   = '';
     // Ajouter admin dans META si absent
     if (!META.admin) META.admin = { title:'Accès & Utilisateurs', badge:'🔑 Administration' };
+  } else {
+    adminGroup.style.display = 'none';
+    adminBtn.style.display   = 'none';
   }
 
   // Bouton Export topbar
@@ -2435,6 +2505,7 @@ function applyAccess() {
 // Protège go() — empêche d'accéder à un module non autorisé
 const _go_orig = go;
 go = function(name) {
+  document.querySelectorAll('.lock-overlay').forEach(e=>e.remove());
   if (name === 'admin') {
     if (!isAdmin()) { alert('Accès réservé à l\'administrateur.'); return; }
     _go_orig(name);
@@ -2494,6 +2565,17 @@ function getCheckedPerms() {
   return [...document.querySelectorAll('#perm-checks input:checked')].map(i=>i.value);
 }
 
+function casesProjets(prefixe, u) {
+  const tous = u && u.projets === '*', liste = (u && Array.isArray(u.projets)) ? u.projets : [];
+  if (u && u.role === 'admin') return '<small style="color:var(--gris-l)">Tous (administrateur)</small>';
+  return `<label style="display:block;white-space:nowrap;font-weight:700"><input type="checkbox" id="${prefixe}-tous" ${tous?'checked':''}> Tous les projets</label>`
+    + DB.projets.map(p => `<label style="display:block;white-space:nowrap"><input type="checkbox" class="${prefixe}-p" value="${p.id}" ${liste.includes(p.id)?'checked':''}> ${p.nom}</label>`).join('');
+}
+function lireProjets(prefixe) {
+  if (document.getElementById(prefixe+'-tous')?.checked) return '*';
+  return [...document.querySelectorAll('.'+prefixe+'-p:checked')].map(i => i.value);
+}
+
 function resetUserForm() {
   ['u-nom','u-login','u-pass'].forEach(id=>{ const e=document.getElementById(id); if(e)e.value=''; });
   const r=document.getElementById('u-role'); if(r){r.value='chef'; applyRolePreset();}
@@ -2507,6 +2589,8 @@ function addUser() {
   if (!nom||!login||!pass) { alert('Remplissez nom, identifiant et mot de passe.'); return; }
   if (AUTH.users.find(u=>u.login===login)) { alert('Cet identifiant existe déjà.'); return; }
   const perms = getCheckedPerms();
+  const projets = lireProjets('np');
+  if (role!=='admin' && !projets.length && !confirm('Aucun projet coché : cet utilisateur ne verra rien. Continuer ?')) return;
   if (_fbAuth) {
     if (pass.length < 6) { alert('Le mot de passe doit contenir au moins 6 caractères.'); return; }
     const email = loginToEmail(login);
@@ -2515,7 +2599,7 @@ function addUser() {
     sec.auth().createUserWithEmailAndPassword(email, pass).then(cred => {
       AUTH.users.push({
         id:'u'+Date.now(), uid: cred.user.uid, email, nom, login,
-        role, perms, createdAt:today(), lastLogin:null, active:true
+        role, perms, projets, createdAt:today(), lastLogin:null, active:true
       });
       sec.auth().signOut();
       saveAuth(); resetUserForm(); renderAdmin();
@@ -2529,7 +2613,7 @@ function addUser() {
   }
   AUTH.users.push({
     id:'u'+Date.now(), nom, login, pass,
-    role, perms, createdAt:today(), lastLogin:null, active:true
+    role, perms, projets, createdAt:today(), lastLogin:null, active:true
   });
   saveAuth();
   resetUserForm();
@@ -2564,6 +2648,7 @@ function updateUserPerms(id) {
   // Mettre à jour rôle si changement
   const roleSel = document.getElementById('role-sel-'+id);
   if (roleSel) u.role = roleSel.value;
+  if (document.getElementById('pr-'+id+'-tous')) u.projets = lireProjets('pr-'+id);
   saveAuth();
   // Si c'est l'utilisateur connecté, mettre à jour ses perms en live
   if (currentUser && currentUser.id === id) {
@@ -2571,6 +2656,7 @@ function updateUserPerms(id) {
     currentUser.role  = u.role;
     applyAccess();
   }
+  majSelecteurProjet();
   alert('Permissions mises à jour.');
 }
 
@@ -2610,14 +2696,14 @@ function renderAdmin() {
   // Tableau utilisateurs
   const tb = document.getElementById('users-tbody');
   if (!tb) return;
-  if (!AUTH.users.length) { tb.innerHTML='<tr><td colspan="13" style="text-align:center;padding:24px;color:var(--gris-l)">Aucun utilisateur</td></tr>'; return; }
+  if (!AUTH.users.length) { tb.innerHTML='<tr><td colspan="14" style="text-align:center;padding:24px;color:var(--gris-l)">Aucun utilisateur</td></tr>'; return; }
 
   const pIcon = (has) => has
     ? '<span style="color:var(--eco);font-size:.85rem">✅</span>'
     : '<span style="color:var(--border);font-size:.85rem">—</span>';
 
   tb.innerHTML = AUTH.users.map(u => {
-    const p = (mod) => u.role==='admin' || u.perms.includes(mod);
+    const p = (mod) => u.role==='admin' || (u.perms||[]).includes(mod);
     return `<tr style="${!u.active?'opacity:.5':''}">
       <td><strong>${u.nom}</strong>${u.lastLogin?`<br><small style="color:var(--gris-l)">${u.lastLogin}</small>`:''}</td>
       <td><code style="background:var(--ivoire);padding:2px 6px;border-radius:3px;font-size:.75rem">${u.login}</code></td>
@@ -2626,6 +2712,7 @@ function renderAdmin() {
           ${Object.entries(ROLE_PRESETS).map(([k,v])=>`<option value="${k}" ${u.role===k?'selected':''}>${v.label}</option>`).join('')}
         </select>
       </td>
+      <td style="font-size:.72rem">${casesProjets('pr-'+u.id, u)}${u.role==='admin'?'':`<button class="btn btn-xs btn-eco no-print" style="margin-top:5px" onclick="updateUserPerms('${u.id}')">💾 Enregistrer</button>`}</td>
       ${MODULES.map(m=>`<td style="text-align:center">
         <input type="checkbox" id="perm-${u.id}-${m.id}" ${p(m.id)?'checked':''}
           style="width:14px;height:14px;accent-color:var(--eco)"
@@ -2644,6 +2731,8 @@ function renderAdmin() {
   if (chgSel) chgSel.innerHTML = '<option value="">-- Choisir --</option>' +
     AUTH.users.map(u=>`<option value="${u.id}">${u.nom} (${u.login})</option>`).join('');
 
+  const np = document.getElementById('np-projets'); if (np) np.innerHTML = casesProjets('np', null);
+  majSelecteurProjet();
   // Init perm-checks du formulaire de création
   buildPermChecks(ROLE_PRESETS[document.getElementById('u-role')?.value||'chef']?.perms||[]);
 }
@@ -2662,10 +2751,10 @@ function closeModal() {
 
 // ── Modifier une dépense ──────────────────────────
 function editDep(id) {
-  const d = DB.depenses.find(x=>x.id===id);
+  const d = V.depenses.find(x=>x.id===id);
   if (!d) return;
-  const projetOpts = DB.projets.map(p=>`<option value="${p.id}" ${d.projetId===p.id?'selected':''}>${p.ref} — ${p.nom}</option>`).join('');
-  const fourOpts   = DB.fournisseurs.map(f=>`<option value="${f.id}" ${d.fourId===f.id?'selected':''}>${f.nom}</option>`).join('');
+  const projetOpts = projetsAutorises().map(p=>`<option value="${p.id}" ${d.projetId===p.id?'selected':''}>${p.ref} — ${p.nom}</option>`).join('');
+  const fourOpts   = V.fournisseurs.map(f=>`<option value="${f.id}" ${d.fourId===f.id?'selected':''}>${f.nom}</option>`).join('');
   const cats = [{v:'mo',l:'🟢 Main d\'œuvre'},{v:'mat',l:'🟡 Matériaux'},{v:'ss',l:'🟣 Sous-traitant'},{v:'eq',l:'🔵 Équipement'},{v:'fg',l:'⚪ Frais généraux'}];
   const modes = ['Espèces','Virement','Chèque','Mobile Money','Crédit'];
   openModal('✏️ Modifier la dépense', `
@@ -2691,7 +2780,7 @@ function editDep(id) {
     </div>`);
 }
 function saveDep(id) {
-  const d = DB.depenses.find(x=>x.id===id);
+  const d = V.depenses.find(x=>x.id===id);
   if (!d) return;
   const projetId = document.getElementById('ed-projet').value;
   if (!projetId) { alert('Sélectionnez un projet.'); return; }
@@ -2775,9 +2864,9 @@ function saveProjet(id) {
 
 // ── Modifier un agent ──────────────────────────────
 function editPers(id) {
-  const p = DB.personnel.find(x=>x.id===id);
+  const p = V.personnel.find(x=>x.id===id);
   if (!p) return;
-  const projetOpts = DB.projets.map(pr=>`<option value="${pr.id}" ${p.projetId===pr.id?'selected':''}>${pr.ref} — ${pr.nom}</option>`).join('');
+  const projetOpts = projetsAutorises().map(pr=>`<option value="${pr.id}" ${p.projetId===pr.id?'selected':''}>${pr.ref} — ${pr.nom}</option>`).join('');
   const fons = ['Ingénieur BTP','Chef de chantier','Maçon','Manœuvre','Conducteur engins','Électricien','Plombier','Autre'];
   const stats = ['Actif','Congé','Fin de contrat'];
   openModal('✏️ Modifier l\'agent', `
@@ -2797,7 +2886,7 @@ function editPers(id) {
     </div>`);
 }
 function savePers(id) {
-  const p = DB.personnel.find(x=>x.id===id);
+  const p = V.personnel.find(x=>x.id===id);
   if (!p) return;
   const nom = document.getElementById('ep2-nom').value.trim();
   if (!nom) { alert('Entrez un nom.'); return; }
@@ -2812,7 +2901,7 @@ function savePers(id) {
 
 // ── Modifier un fournisseur ───────────────────────
 function editFour(id) {
-  const f = DB.fournisseurs.find(x=>x.id===id);
+  const f = V.fournisseurs.find(x=>x.id===id);
   if (!f) return;
   const specs = ['Matériaux construction','Main d\'œuvre spécialisée','Location engins','Transport','Électricité','Plomberie','Sous-traitant BTP','Autre'];
   openModal('✏️ Modifier le fournisseur', `
@@ -2832,7 +2921,7 @@ function editFour(id) {
     </div>`);
 }
 function saveFour(id) {
-  const f = DB.fournisseurs.find(x=>x.id===id);
+  const f = V.fournisseurs.find(x=>x.id===id);
   if (!f) return;
   const nom = document.getElementById('ef-nom').value.trim();
   if (!nom) { alert('Entrez un nom.'); return; }
@@ -2847,9 +2936,9 @@ function saveFour(id) {
 
 // ── Modifier un dépôt ──────────────────────────────
 function editDepot(id) {
-  const d = DB.depots.find(x=>x.id===id);
+  const d = V.depots.find(x=>x.id===id);
   if (!d) return;
-  const projetOpts = DB.projets.map(p=>`<option value="${p.id}" ${d.projetId===p.id?'selected':''}>${p.ref} — ${p.nom}</option>`).join('');
+  const projetOpts = projetsAutorises().map(p=>`<option value="${p.id}" ${d.projetId===p.id?'selected':''}>${p.ref} — ${p.nom}</option>`).join('');
   let fields = '';
   if (d.type === 'compte') {
     const origines = ['Client / Maître d\'ouvrage','Apport personnel','Emprunt bancaire','Subvention','Transfert interne','Autre'];
@@ -2889,7 +2978,7 @@ function editDepot(id) {
     </div>`);
 }
 function saveDepot(id) {
-  const d = DB.depots.find(x=>x.id===id);
+  const d = V.depots.find(x=>x.id===id);
   if (!d) return;
   const montant = parseFloat(document.getElementById('edt-montant').value)||0;
   if (!montant) { alert('Entrez un montant.'); return; }
@@ -3246,9 +3335,9 @@ function makeLegend(elId, items) {
 
 // ── Rendu de tous les graphiques ──────────────────
 function renderCharts() {
-  const projets  = DB.projets;
-  const depenses = DB.depenses;
-  const depots   = DB.depots;
+  const projets  = V.projets;
+  const depenses = V.depenses;
+  const depots   = V.depots;
 
   // ─ 1. Budget vs Dépenses par projet ─
   if (projets.length) {
@@ -3295,7 +3384,7 @@ function renderCharts() {
   const now = new Date();
   for (let i=nbMois-1; i>=0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
-    const key = d.toISOString().slice(0,7);
+    const key = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     moisLabels.push(key.slice(2));
     moisDep.push(depenses.filter(x=>x.date?.startsWith(key)).reduce((s,x)=>s+x.montant,0));
     moisEnt.push(depots.filter(x=>x.date?.startsWith(key)).reduce((s,x)=>s+x.montant,0));
@@ -3566,6 +3655,7 @@ async function loadFromFirebase(user) {
     u.lastLogin = new Date().toLocaleString('fr-FR');
     delete u.pass;                 // plus de mot de passe en clair pour ce compte
     currentUser = u;
+    choisirProjetInitial();
 
     _dataReady = true;             // chargement réussi : les écritures sont autorisées
     saveAuth();
@@ -3588,7 +3678,12 @@ async function loadFromFirebase(user) {
         const r = snap.val();
         if (r._v === AUTH_VER) {
           AUTH.users = Object.values(r.users || {});
-          if (currentUser) currentUser = AUTH.users.find(x => x && x.uid === currentUser.uid) || currentUser;
+          if (currentUser) {
+            const avant = JSON.stringify([currentUser.role, currentUser.projets, currentUser.perms]);
+            currentUser = AUTH.users.find(x => x && x.uid === currentUser.uid) || currentUser;
+            // droits modifiés par l'administrateur : effet immédiat
+            if (!isAdmin() && avant !== JSON.stringify([currentUser.role, currentUser.projets, currentUser.perms])) { choisirProjetInitial(); applyAccess(); }
+          }
         }
       }, e => console.warn('Écoute comptes :', e));
     }
