@@ -35,6 +35,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
 .nav-btn{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;cursor:pointer;color:var(--gris-l);font-size:.77rem;font-weight:500;transition:all .15s;border:none;background:none;width:100%;text-align:left;margin-bottom:2px}
 .nav-btn:hover{background:rgba(255,255,255,.07);color:#fff}
 .nav-btn.active{background:var(--eco);color:#fff;box-shadow:0 2px 10px rgba(27,79,58,.4)}
+.nav-btn.synth-off{display:none!important}
 .nav-btn .ni{width:20px;text-align:center;font-size:.9rem;flex-shrink:0}
 .nav-btn .nb{font-size:.58rem;background:var(--ocre);color:var(--nuit);padding:1px 5px;border-radius:8px;font-weight:700;margin-left:auto}
 .sb-foot{padding:12px 16px;border-top:1px solid rgba(255,255,255,.07);font-size:.63rem;color:var(--gris-l);line-height:1.6}
@@ -410,6 +411,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
 
     <div class="sb-group">Trésorerie</div>
     <button class="nav-btn" onclick="go('depots')"><span class="ni">🏦</span>Dépôts<span class="nb" id="nb-dep-tr">0</span></button>
+    <button class="nav-btn synth-off" id="nav-synth" onclick="go('synthbanque')"><span class="ni">🧾</span>Dépôts en banque</button>
 
     <div class="sb-group">Reporting</div>
     <button class="nav-btn" onclick="go('rapports')"><span class="ni">📈</span>Rapports</button>
@@ -590,6 +592,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
         <div class="field"><label>Description / Objet des travaux</label>
           <textarea id="p-desc" placeholder="Description des travaux, périmètre, contraintes…"></textarea></div>
       </div>
+      <div class="field" style="margin-bottom:12px"><label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="p-synth" style="width:auto;height:auto"/> Rubrique « Dépôts en banque » (synthèse banque pour ce projet)</label></div>
       <button class="btn btn-eco" onclick="addProjet()">✅ Créer le projet</button>
     </div>
   </div>
@@ -610,7 +613,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
     <div class="card-body">
       <div class="form-row c4">
         <div class="field"><label>Projet</label><select id="dep-projet"><option value="">-- Projet --</option></select></div>
-        <div class="field"><label>Catégorie</label><select id="dep-cat">
+        <div class="field"><label>Catégorie</label><select id="dep-cat" onchange="fillSous('dep-cat','dep-sous')">
           <option value="mo">🟢 Main d'œuvre</option>
           <option value="mat">🟡 Matériaux</option>
           <option value="ss">🟣 Sous-traitant</option>
@@ -629,8 +632,9 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
           <option>Mobile Money</option><option>Crédit</option>
         </select></div>
       </div>
-      <div class="form-row c2">
+      <div class="form-row c3">
         <div class="field"><label>N° Pièce justificative</label><input id="dep-piece" placeholder="FAC-XXX / BL-XXX"/></div>
+        <div class="field"><label>Sous-poste (synthèse banque)</label><select id="dep-sous"></select></div>
         <div class="field"><label>Observation</label><input id="dep-obs" placeholder="Remarque optionnelle"/></div>
       </div>
       <div style="display:flex;align-items:center;gap:12px">
@@ -937,6 +941,13 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
     </div>
   </div>
 
+</div>
+
+<!-- ════════════════════════════════
+     ADMIN — GESTION DES ACCÈS
+════════════════════════════════ -->
+<div class="view" id="view-synthbanque">
+  <div id="synth-banque-body"></div>
 </div>
 
 <!-- ════════════════════════════════
@@ -1309,6 +1320,7 @@ const META = {
   personnel:   {title:'Personnel',          badge:'👷 Ressources humaines'},
   fournisseurs:{title:'Fournisseurs',       badge:'🏭 Partenaires'},
   depots:      {title:'Dépôts',             badge:'🏦 Trésorerie'},
+  synthbanque: {title:'Dépôts en banque',    badge:'🧾 Synthèse banque'},
   rapports:    {title:'Rapports',           badge:'📈 Analyse & Export'},
   admin:       {title:'Accès & Utilisateurs',badge:'🔑 Administration'},
 };
@@ -1333,6 +1345,7 @@ function go(name){
   if(name==='personnel')  renderPersonnel();
   if(name==='fournisseurs')renderFournisseurs();
   if(name==='depots')      renderDepots();
+  if(name==='synthbanque') renderSynthBanque();
   if(name==='rapports')   renderRapports();
   if(name==='admin')      renderAdmin();
   updateBadges();
@@ -1352,6 +1365,7 @@ function updateBadges(){
   document.getElementById('nb-pers').textContent=V.personnel.length;
   document.getElementById('nb-four').textContent=V.fournisseurs.length;
   document.getElementById('nb-dep-tr').textContent=V.depots.length;
+  updateSynthNav();
 }
 
 function refreshSelects(){
@@ -1486,8 +1500,10 @@ function addProjet(){
     statut:'En cours',
     budget:{mo:bmo,mat:bmat,ss:bss,eq:beq,fg:bfg},
     budgetTotal:bmo+bmat+bss+beq+bfg,
+    synthBanque:document.getElementById('p-synth').checked,
     datec:today()
   });
+  document.getElementById('p-synth').checked=false;
   ['p-ref','p-nom','p-moa','p-lieu','p-chef','p-debut','p-fin','p-desc'].forEach(id=>document.getElementById(id).value='');
   ['b-mo','b-mat','b-ss','b-eq','b-fg'].forEach(id=>document.getElementById(id).value='0');
   save();
@@ -1588,6 +1604,7 @@ function addDepense(){
     date:document.getElementById('dep-date').value||today(),
     fourId,fourNom:fourById(fourId)?.nom||document.getElementById('dep-four').options[document.getElementById('dep-four').selectedIndex]?.text||'—',
     label,qte,pu,montant:qte*pu,
+    sous:document.getElementById('dep-sous').value,
     mode:document.getElementById('dep-mode').value,
     piece:document.getElementById('dep-piece').value,
     obs:document.getElementById('dep-obs').value,
@@ -1602,6 +1619,7 @@ function addDepense(){
 }
 
 function renderDepenses(){
+  fillSous('dep-cat','dep-sous');
   const filtProjet=document.getElementById('f-projet')?.value||'';
   const filtCat=document.getElementById('f-cat')?.value||'';
   const filtDu=document.getElementById('f-du')?.value||'';
@@ -2047,6 +2065,86 @@ function addDepot(type) {
   if(currentView==='dashboard') setTimeout(renderCharts,80);
 }
 
+// ═══ SYNTHÈSE « DÉPÔTS EN BANQUE » (optionnelle par projet) ═══
+// Sous-postes : main d'œuvre (mo) et matériaux (mat). Les dépenses payées en espèces sont exclues.
+const SOUS = {
+  mo:  ['Maçon','Coffreur','Ferrailleur','Électricien','Plombier','Terrassier','Autre'],
+  mat: ['Ciment','Fers','Sable','Gravier','Briques / blocs','Location','Transport','Autre'],
+};
+function sousHtml(cat, cur) {
+  const l = SOUS[cat] || [];
+  if (!l.length) return '<option value="">Non applicable</option>';
+  return '<option value="">-- Choisir --</option>' + l.map(s => `<option ${s===cur?'selected':''}>${s}</option>`).join('');
+}
+function fillSous(catId, selId) {
+  const el = document.getElementById(selId); if (!el) return;
+  const cat = document.getElementById(catId).value;
+  el.innerHTML = sousHtml(cat, '');
+  el.disabled = !SOUS[cat];
+}
+function updateSynthNav() {
+  const p = projetById(projetActif);
+  const on = !!(p && p.synthBanque);
+  const b = document.getElementById('nav-synth');
+  if (b) b.classList.toggle('synth-off', !on);
+  if (!on && currentView === 'synthbanque') go('dashboard');
+}
+function renderSynthBanque() {
+  const host = document.getElementById('synth-banque-body');
+  const p = projetById(projetActif);
+  if (!p || !p.synthBanque) {
+    host.innerHTML = '<div class="card"><div class="card-body" style="text-align:center;color:var(--gris-l);padding:30px">Cette rubrique n\'est pas activée pour le projet sélectionné (fiche projet → Modifier).</div></div>';
+    return;
+  }
+  const sum  = l => l.reduce((s, d) => s + d.montant, 0);
+  const dep  = V.depots.filter(d => d.projetId === p.id && d.type === 'compte').sort((a,b)=>b.date.localeCompare(a.date));
+  const exp  = V.depenses.filter(d => d.projetId === p.id && d.mode !== 'Espèces');
+  const mo   = exp.filter(d => d.cat === 'mo');
+  const mat  = exp.filter(d => d.cat === 'mat');
+  const tDep = sum(dep), tMo = sum(mo), tMat = sum(mat), solde = tDep - tMo - tMat;
+
+  const groupRows = (list, liste, color) => [...liste, 'Non classé'].map(g => {
+    const items = list
+      .filter(d => g === 'Non classé' ? !liste.includes(d.sous) : d.sous === g)
+      .sort((a,b) => a.date.localeCompare(b.date));
+    if (!items.length) return '';
+    return `<tr style="background:var(--eco-xl)"><td colspan="5"><strong>${g}</strong></td><td class="tbl-num" style="font-weight:700;color:${color}">${fmtN(sum(items))}</td></tr>`
+      + items.map(d => `<tr><td>${d.date}</td><td>${d.fourNom||'—'}</td><td>${d.label||'—'}</td>
+          <td style="font-size:.72rem;color:var(--gris)">${d.mode||'—'}</td><td>${d.piece||'—'}</td>
+          <td class="tbl-num">${fmtN(d.montant)}</td></tr>`).join('');
+  }).join('');
+
+  const block = (titre, couleur, total, thead, body, vide) => `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>${titre}</h3><strong style="font-size:.82rem;color:${couleur}">${fmtN(total)} FCFA</strong></div>
+      <div class="card-body" style="padding:0">
+        <table class="tbl"><thead><tr>${thead}</tr></thead>
+        <tbody>${body || `<tr><td colspan="6" style="text-align:center;color:var(--gris-l);padding:20px">${vide}</td></tr>`}</tbody></table>
+      </div>
+    </div>`;
+
+  const depBody = dep.map(d => `<tr><td>${d.date}</td><td>${d.banque||'—'}</td><td>${d.deposant||'—'}</td>
+      <td style="font-size:.72rem;color:var(--gris)">${d.origine||'—'}</td><td>${d.piece||'—'}</td>
+      <td class="tbl-num" style="font-weight:700;color:var(--bleu)">${fmtN(d.montant)}</td></tr>`).join('');
+  const theadLignes = '<th>Date</th><th>Fournisseur / Bénéficiaire</th><th>Désignation</th><th>Mode</th><th>Pièce</th><th>Montant</th>';
+
+  host.innerHTML = `
+    <div style="font-size:.74rem;color:var(--gris);margin-bottom:12px">Projet : <strong>${p.ref} — ${p.nom}</strong>. Les dépenses payées en espèces sont exclues de cette synthèse.</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">
+      <div class="kpi bleu"><div class="kpi-label">1 · Dépôts en compte</div><div class="kpi-val">${fmtN(tDep)}</div><div class="kpi-sub">FCFA déposés en banque</div></div>
+      <div class="kpi eco"><div class="kpi-label">2 · Main d'œuvre</div><div class="kpi-val">${fmtN(tMo)}</div><div class="kpi-sub">FCFA hors espèces</div></div>
+      <div class="kpi ocre"><div class="kpi-label">3 · Matériaux</div><div class="kpi-val">${fmtN(tMat)}</div><div class="kpi-sub">FCFA hors espèces</div></div>
+      <div class="kpi violet"><div class="kpi-label">Solde</div><div class="kpi-val" style="color:${solde>=0?'var(--eco)':'var(--rouge)'}">${solde>=0?'+':''}${fmtN(solde)}</div><div class="kpi-sub">Dépôts − MO − Matériaux</div></div>
+    </div>
+    ${block('1 · Dépôts en compte', 'var(--bleu)', tDep,
+        '<th>Date</th><th>Banque</th><th>Déposant</th><th>Origine</th><th>Pièce</th><th>Montant</th>',
+        depBody, 'Aucun dépôt en banque pour ce projet')}
+    ${block('2 · Main d\'œuvre', 'var(--eco)', tMo, theadLignes,
+        groupRows(mo, SOUS.mo, 'var(--eco)'), 'Aucune dépense de main d\'œuvre hors espèces')}
+    ${block('3 · Matériaux', 'var(--ocre)', tMat, theadLignes,
+        groupRows(mat, SOUS.mat, 'var(--ocre)'), 'Aucune dépense matériaux hors espèces')}`;
+}
+
 function renderDepots() {
   const filtType   = document.getElementById('df-type')?.value||'';
   const filtProjet = document.getElementById('df-projet')?.value||'';
@@ -2241,6 +2339,7 @@ const MODULES = [
   { id:'personnel',   label:'Personnel',          icon:'👷' },
   { id:'fournisseurs',label:'Fournisseurs',       icon:'🏭' },
   { id:'depots',      label:'Dépôts',             icon:'🏦' },
+  { id:'synthbanque', label:'Dépôts en banque (synthèse)', icon:'🧾' },
   { id:'rapports',    label:'Rapports',           icon:'📈' },
   { id:'export',      label:'Export Excel',       icon:'📥' },
 ];
@@ -2248,8 +2347,8 @@ const MODULES = [
 // Presets par rôle
 const ROLE_PRESETS = {
   admin:     { label:'Administrateur', all:true,  perms:MODULES.map(m=>m.id) },
-  chef:      { label:'Chef de projet', all:false, perms:['dashboard','projets','depenses','budget','personnel','fournisseurs','depots'] },
-  comptable: { label:'Comptable',      all:false, perms:['dashboard','depenses','budget','depots','rapports','export'] },
+  chef:      { label:'Chef de projet', all:false, perms:['dashboard','projets','depenses','budget','personnel','fournisseurs','depots','synthbanque'] },
+  comptable: { label:'Comptable',      all:false, perms:['dashboard','depenses','budget','depots','synthbanque','rapports','export'] },
   consultant:{ label:'Consultant',     all:false, perms:['dashboard','projets','budget','rapports'] },
   custom:    { label:'Personnalisé',   all:false, perms:[] },
 };
@@ -2462,6 +2561,7 @@ function applyAccess() {
     'depenses':'go(\'depenses\')',   'budget':'go(\'budget\')',
     'personnel':'go(\'personnel\')', 'fournisseurs':'go(\'fournisseurs\')',
     'depots':'go(\'depots\')',       'rapports':'go(\'rapports\')',
+    'synthbanque':'go(\'synthbanque\')',
   };
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const oc = btn.getAttribute('onclick')||'';
@@ -2760,7 +2860,7 @@ function editDep(id) {
   openModal('✏️ Modifier la dépense', `
     <div class="form-row c4">
       <div class="field"><label>Projet</label><select id="ed-projet"><option value="">-- Projet --</option>${projetOpts}</select></div>
-      <div class="field"><label>Catégorie</label><select id="ed-cat">${cats.map(c=>`<option value="${c.v}" ${d.cat===c.v?'selected':''}>${c.l}</option>`).join('')}</select></div>
+      <div class="field"><label>Catégorie</label><select id="ed-cat" onchange="fillSous('ed-cat','ed-sous')">${cats.map(c=>`<option value="${c.v}" ${d.cat===c.v?'selected':''}>${c.l}</option>`).join('')}</select></div>
       <div class="field"><label>Date</label><input id="ed-date" type="date" value="${d.date}"/></div>
       <div class="field"><label>Fournisseur</label><select id="ed-four"><option value="">-- Fournisseur --</option>${fourOpts}</select></div>
     </div>
@@ -2770,8 +2870,9 @@ function editDep(id) {
       <div class="field"><label>Prix unitaire (FCFA)</label><input id="ed-pu" type="number" value="${d.pu}" min="0"/></div>
       <div class="field"><label>Mode paiement</label><select id="ed-mode">${modes.map(m=>`<option ${d.mode===m?'selected':''}>${m}</option>`).join('')}</select></div>
     </div>
-    <div class="form-row c2">
+    <div class="form-row c3">
       <div class="field"><label>N° Pièce</label><input id="ed-piece" value="${(d.piece||'').replace(/"/g,'&quot;')}"/></div>
+      <div class="field"><label>Sous-poste (synthèse banque)</label><select id="ed-sous">${sousHtml(d.cat,d.sous)}</select></div>
       <div class="field"><label>Observation</label><input id="ed-obs" value="${(d.obs||'').replace(/"/g,'&quot;')}"/></div>
     </div>
     <div style="display:flex;gap:8px;margin-top:14px">
@@ -2799,6 +2900,7 @@ function saveDep(id) {
   d.mode     = document.getElementById('ed-mode').value;
   d.piece    = document.getElementById('ed-piece').value;
   d.obs      = document.getElementById('ed-obs').value;
+  d.sous     = document.getElementById('ed-sous').value;
   save(); closeModal(); renderDepenses();
   if (currentView==='dashboard') setTimeout(renderCharts,80);
 }
@@ -2832,6 +2934,7 @@ function editProjet(id) {
     <div class="form-row">
       <div class="field"><label>Description</label><textarea id="ep-desc">${p.desc||''}</textarea></div>
     </div>
+    <div style="margin-bottom:12px"><label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="ep-synth" ${p.synthBanque?'checked':''} style="width:auto;height:auto"/> Rubrique « Dépôts en banque » (synthèse banque pour ce projet)</label></div>
     <div style="display:flex;gap:8px;margin-top:14px">
       <button class="btn btn-eco" onclick="saveProjet('${id}')">💾 Enregistrer</button>
       <button class="btn btn-sec" onclick="closeModal()">Annuler</button>
@@ -2851,6 +2954,7 @@ function saveProjet(id) {
   p.debut= document.getElementById('ep-debut').value;
   p.fin  = document.getElementById('ep-fin').value;
   p.desc = document.getElementById('ep-desc').value;
+  p.synthBanque = document.getElementById('ep-synth').checked;
   const mo=parseFloat(document.getElementById('ep-mo').value)||0;
   const mat=parseFloat(document.getElementById('ep-mat').value)||0;
   const ss=parseFloat(document.getElementById('ep-ss').value)||0;
