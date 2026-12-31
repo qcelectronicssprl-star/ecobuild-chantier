@@ -412,6 +412,7 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
     <div class="sb-group">Trésorerie</div>
     <button class="nav-btn" onclick="go('depots')"><span class="ni">🏦</span>Dépôts<span class="nb" id="nb-dep-tr">0</span></button>
     <button class="nav-btn synth-off" id="nav-synth" onclick="go('synthbanque')"><span class="ni">🧾</span>Dépôts en banque</button>
+    <button class="nav-btn" onclick="go('synthpaiements')"><span class="ni">💳</span>Synthèse paiements</button>
 
     <div class="sb-group">Reporting</div>
     <button class="nav-btn" onclick="go('rapports')"><span class="ni">📈</span>Rapports</button>
@@ -950,6 +951,10 @@ body{font-family:'Inter',sans-serif;background:var(--ivoire);color:var(--nuit);m
   <div id="synth-banque-body"></div>
 </div>
 
+<div class="view" id="view-synthpaiements">
+  <div id="synth-paiements-body"></div>
+</div>
+
 <!-- ════════════════════════════════
      ADMIN — GESTION DES ACCÈS
 ════════════════════════════════ -->
@@ -1321,6 +1326,7 @@ const META = {
   fournisseurs:{title:'Fournisseurs',       badge:'🏭 Partenaires'},
   depots:      {title:'Dépôts',             badge:'🏦 Trésorerie'},
   synthbanque: {title:'Dépôts en banque',    badge:'🧾 Synthèse banque'},
+  synthpaiements: {title:'Synthèse paiements', badge:'💳 Chèques · Versements · Espèces'},
   rapports:    {title:'Rapports',           badge:'📈 Analyse & Export'},
   admin:       {title:'Accès & Utilisateurs',badge:'🔑 Administration'},
 };
@@ -1346,6 +1352,7 @@ function go(name){
   if(name==='fournisseurs')renderFournisseurs();
   if(name==='depots')      renderDepots();
   if(name==='synthbanque') renderSynthBanque();
+  if(name==='synthpaiements') renderSynthPaiements();
   if(name==='rapports')   renderRapports();
   if(name==='admin')      renderAdmin();
   updateBadges();
@@ -2082,6 +2089,49 @@ function fillSous(catId, selId) {
   el.innerHTML = sousHtml(cat, '');
   el.disabled = !SOUS[cat];
 }
+function renderSynthPaiements() {
+  const host = document.getElementById('synth-paiements-body');
+  const p = projetById(projetActif);
+  if (!p) {
+    host.innerHTML = '<div class="card"><div class="card-body" style="text-align:center;color:var(--gris-l);padding:30px">Sélectionnez un projet pour voir sa synthèse des paiements.</div></div>';
+    return;
+  }
+  const sum = l => l.reduce((s, d) => s + d.montant, 0);
+  const byDate = (a, b) => (a.date||'').localeCompare(b.date||'');
+  const versements = V.depots.filter(d => d.projetId === p.id && d.type === 'compte').sort(byDate);
+  const cheques    = V.depenses.filter(d => d.projetId === p.id && d.mode === 'Chèque').sort(byDate);
+  const especes    = V.depenses.filter(d => d.projetId === p.id && d.mode === 'Espèces').sort(byDate);
+  const tV = sum(versements), tC = sum(cheques), tE = sum(especes);
+
+  const block = (titre, couleur, total, thead, body, vide) => `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>${titre}</h3><strong style="font-size:.82rem;color:${couleur}">${fmtN(total)} FCFA</strong></div>
+      <div class="card-body" style="padding:0">
+        <table class="tbl"><thead><tr>${thead}</tr></thead>
+        <tbody>${body || `<tr><td colspan="5" style="text-align:center;color:var(--gris-l);padding:20px">${vide}</td></tr>`}</tbody></table>
+      </div>
+    </div>`;
+
+  const versBody = versements.map(d => `<tr><td>${d.date||'—'}</td><td>${d.banque||'—'}</td><td>${d.deposant||'—'}</td>
+      <td>${d.piece||'—'}</td><td class="tbl-num" style="font-weight:700;color:var(--bleu)">${fmtN(d.montant)}</td></tr>`).join('');
+  const payBody = list => list.map(d => `<tr><td>${d.date||'—'}</td><td>${d.fourNom||'—'}</td><td>${d.label||'—'}</td>
+      <td>${d.piece||'—'}</td><td class="tbl-num">${fmtN(d.montant)}</td></tr>`).join('');
+  const theadVers = '<th>Date</th><th>Banque</th><th>Déposant</th><th>N° pièce</th><th>Montant</th>';
+  const theadPay  = '<th>Date</th><th>Bénéficiaire</th><th>Désignation</th><th>N° chèque / pièce</th><th>Montant</th>';
+
+  host.innerHTML = `
+    <div style="font-size:.74rem;color:var(--gris);margin-bottom:12px">Projet : <strong>${p.ref} — ${p.nom}</strong>. Versements = dépôts en compte ; chèques et espèces = dépenses réglées par ce mode de paiement.</div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">
+      <div class="kpi bleu"><div class="kpi-label">1 · Versements</div><div class="kpi-val">${fmtN(tV)}</div><div class="kpi-sub">FCFA versés en banque</div></div>
+      <div class="kpi eco"><div class="kpi-label">2 · Chèques</div><div class="kpi-val">${fmtN(tC)}</div><div class="kpi-sub">FCFA payés par chèque</div></div>
+      <div class="kpi ocre"><div class="kpi-label">3 · Espèces</div><div class="kpi-val">${fmtN(tE)}</div><div class="kpi-sub">FCFA payés en cash</div></div>
+      <div class="kpi violet"><div class="kpi-label">Total paiements</div><div class="kpi-val">${fmtN(tC+tE)}</div><div class="kpi-sub">Chèques + espèces</div></div>
+    </div>
+    ${block('1 · Versements (dépôts en compte)', 'var(--bleu)', tV, theadVers, versBody, 'Aucun versement pour ce projet')}
+    ${block('2 · Paiements par chèque', 'var(--eco)', tC, theadPay, payBody(cheques), 'Aucun paiement par chèque pour ce projet')}
+    ${block('3 · Paiements en espèces (cash)', 'var(--ocre)', tE, theadPay, payBody(especes), 'Aucun paiement en espèces pour ce projet')}`;
+}
+
 function updateSynthNav() {
   const p = projetById(projetActif);
   const on = !!(p && p.synthBanque);
@@ -2340,6 +2390,7 @@ const MODULES = [
   { id:'fournisseurs',label:'Fournisseurs',       icon:'🏭' },
   { id:'depots',      label:'Dépôts',             icon:'🏦' },
   { id:'synthbanque', label:'Dépôts en banque (synthèse)', icon:'🧾' },
+  { id:'synthpaiements', label:'Synthèse paiements (chèques, versements, espèces)', icon:'💳' },
   { id:'rapports',    label:'Rapports',           icon:'📈' },
   { id:'export',      label:'Export Excel',       icon:'📥' },
 ];
@@ -2347,8 +2398,8 @@ const MODULES = [
 // Presets par rôle
 const ROLE_PRESETS = {
   admin:     { label:'Administrateur', all:true,  perms:MODULES.map(m=>m.id) },
-  chef:      { label:'Chef de projet', all:false, perms:['dashboard','projets','depenses','budget','personnel','fournisseurs','depots','synthbanque'] },
-  comptable: { label:'Comptable',      all:false, perms:['dashboard','depenses','budget','depots','synthbanque','rapports','export'] },
+  chef:      { label:'Chef de projet', all:false, perms:['dashboard','projets','depenses','budget','personnel','fournisseurs','depots','synthbanque','synthpaiements'] },
+  comptable: { label:'Comptable',      all:false, perms:['dashboard','depenses','budget','depots','synthbanque','synthpaiements','rapports','export'] },
   consultant:{ label:'Consultant',     all:false, perms:['dashboard','projets','budget','rapports'] },
   custom:    { label:'Personnalisé',   all:false, perms:[] },
 };
@@ -2562,6 +2613,7 @@ function applyAccess() {
     'personnel':'go(\'personnel\')', 'fournisseurs':'go(\'fournisseurs\')',
     'depots':'go(\'depots\')',       'rapports':'go(\'rapports\')',
     'synthbanque':'go(\'synthbanque\')',
+    'synthpaiements':'go(\'synthpaiements\')',
   };
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const oc = btn.getAttribute('onclick')||'';
